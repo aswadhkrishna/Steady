@@ -1,6 +1,7 @@
 package com.steady.focus.feature.blocker
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
@@ -16,7 +17,8 @@ data class PermissionStatus(
     val usageStats: Boolean = false,
     val overlay: Boolean = false,
     val notifications: Boolean = false,
-    val batteryOptimizationIgnored: Boolean = false
+    val batteryOptimizationIgnored: Boolean = false,
+    val exactAlarm: Boolean = true
 ) {
     val allCoreGranted: Boolean
         get() = usageStats && overlay && notifications
@@ -28,7 +30,8 @@ object PermissionUtils {
         usageStats = hasUsageStatsPermission(context),
         overlay = hasOverlayPermission(context),
         notifications = hasNotificationPermission(context),
-        batteryOptimizationIgnored = isIgnoringBatteryOptimizations(context)
+        batteryOptimizationIgnored = isIgnoringBatteryOptimizations(context),
+        exactAlarm = canScheduleExactAlarms(context)
     )
 
     fun hasUsageStatsPermission(context: Context): Boolean {
@@ -69,6 +72,15 @@ object PermissionUtils {
         return powerManager.isIgnoringBatteryOptimizations(context.packageName)
     }
 
+    fun canScheduleExactAlarms(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            alarmManager.canScheduleExactAlarms()
+        } else {
+            true
+        }
+    }
+
     fun usageAccessIntent(context: Context): Intent =
         Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
             data = Uri.parse("package:${context.packageName}")
@@ -96,4 +108,22 @@ object PermissionUtils {
             putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+
+    fun exactAlarmPermissionIntent(context: Context): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Intent(
+                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+    }
 }

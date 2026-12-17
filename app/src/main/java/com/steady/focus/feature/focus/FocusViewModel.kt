@@ -8,6 +8,10 @@ import com.steady.focus.core.data.SteadyPreferences
 import com.steady.focus.feature.blocker.AppMonitorService
 import com.steady.focus.feature.blocker.PermissionStatus
 import com.steady.focus.feature.blocker.PermissionUtils
+import com.steady.focus.feature.timetable.NextSchedulePreview
+import com.steady.focus.feature.timetable.StudyAlarmScheduler
+import com.steady.focus.feature.timetable.StudyScheduleSlot
+import com.steady.focus.feature.timetable.TimetableSortHelper
 import com.steady.focus.feature.tutor.ui.BreakGateQuizActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,7 +31,9 @@ data class FocusUiState(
     val permissions: PermissionStatus = PermissionStatus(),
     val showStrictConfirmDialog: Boolean = false,
     val dopamineWalletEnabled: Boolean = true,
-    val dopamineWallet: DopamineWallet = DopamineWallet()
+    val dopamineWallet: DopamineWallet = DopamineWallet(),
+    val timetableSlots: List<StudyScheduleSlot> = emptyList(),
+    val nextSchedulePreview: NextSchedulePreview? = null
 )
 
 class FocusViewModel(application: Application) : AndroidViewModel(application) {
@@ -44,6 +50,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private var breakGateEnabled: Boolean = true
     private var aiConfigured: Boolean = false
     private var alwaysGuardApps: Boolean = false
+    private var latestTimetableSlots: List<StudyScheduleSlot> = emptyList()
 
     init {
         viewModelScope.launch {
@@ -52,6 +59,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                 breakGateEnabled = state.breakGateEnabled
                 aiConfigured = state.isAiConfigured
                 alwaysGuardApps = state.alwaysGuardApps
+                latestTimetableSlots = state.timetableSlots
+                val nextPreview = TimetableSortHelper.findNextUpcoming(state.timetableSlots)
                 val now = System.currentTimeMillis()
                 val active = sessionEndMillis > now
                 val remaining = if (active) {
@@ -69,7 +78,9 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                         strictModeEnabled = state.strictModeEnabled,
                         currentStudyTopic = state.currentStudyTopic,
                         dopamineWalletEnabled = state.dopamineWalletEnabled,
-                        dopamineWallet = state.dopamineWallet
+                        dopamineWallet = state.dopamineWallet,
+                        timetableSlots = state.timetableSlots,
+                        nextSchedulePreview = nextPreview
                     )
                 }
             }
@@ -101,7 +112,12 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshPermissions() {
-        _uiState.update { it.copy(permissions = PermissionUtils.checkAll(context)) }
+        _uiState.update {
+            it.copy(
+                permissions = PermissionUtils.checkAll(context),
+                nextSchedulePreview = TimetableSortHelper.findNextUpcoming(latestTimetableSlots)
+            )
+        }
     }
 
     fun selectDuration(minutes: Int) {
@@ -150,6 +166,50 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             if (!alwaysGuardApps) {
                 AppMonitorService.stop(context)
             }
+        }
+    }
+
+    fun upsertTimetableSlot(slot: StudyScheduleSlot) {
+        viewModelScope.launch {
+            val updated = preferences.upsertTimetableSlot(slot)
+            StudyAlarmScheduler.syncAll(context, updated)
+        }
+    }
+
+    fun deleteTimetableSlot(slot: StudyScheduleSlot) {
+        viewModelScope.launch {
+            StudyAlarmScheduler.cancelSlot(context, slot)
+            preferences.deleteTimetableSlot(slot.id)
+        }
+    }
+
+    fun toggleTimetableSlot(slot: StudyScheduleSlot, enabled: Boolean) {
+        viewModelScope.launch {
+            val updated = preferences.toggleTimetableSlotEnabled(slot.id, enabled)
+            StudyAlarmScheduler.syncAll(context, updated)
+        }
+    }
+
+    fun addSampleTimetablePlan() {
+        viewModelScope.launch {
+            val sample = StudyScheduleSlot.sampleEveningPlan()
+            preferences.saveTimetableSlots(sample)
+            StudyAlarmScheduler.syncAll(context, sample)
+        }
+    }
+
+    fun applyScheduleSlotToFocus(slot: StudyScheduleSlot) {
+        if (_uiState.value.isSessionActive) return
+        val topic = buildString {
+            append(slot.subject)
+            if (slot.topicHint.isNotBlank()) {
+                append(" — ")
+                append(slot.topicHint)
+            }
+        }
+        viewModelScope.launch {
+            preferences.setCurrentStudyTopic(topic)
+            preferences.setSelectedDurationMinutes(slot.durationMinutes)
         }
     }
 }

@@ -17,6 +17,10 @@ import com.steady.focus.feature.blocker.AppMonitorService
 import com.steady.focus.feature.blocker.PermissionStatus
 import com.steady.focus.feature.blocker.PermissionUtils
 import com.steady.focus.feature.study.StudyTubeRepository
+import com.steady.focus.feature.timetable.NextSchedulePreview
+import com.steady.focus.feature.timetable.StudyAlarmScheduler
+import com.steady.focus.feature.timetable.StudyScheduleSlot
+import com.steady.focus.feature.timetable.TimetableSortHelper
 import com.steady.focus.feature.tutor.data.AiProvider
 import com.steady.focus.feature.tutor.data.ByokLlmClient
 import kotlinx.coroutines.Dispatchers
@@ -57,7 +61,9 @@ data class VaultUiState(
     val aiKeyStatusText: String? = null,
     val aiKeyStatusSuccess: Boolean = false,
     val dopamineWalletEnabled: Boolean = true,
-    val dopamineWallet: DopamineWallet = DopamineWallet()
+    val dopamineWallet: DopamineWallet = DopamineWallet(),
+    val timetableSlots: List<StudyScheduleSlot> = emptyList(),
+    val nextSchedulePreview: NextSchedulePreview? = null
 )
 
 class VaultViewModel(application: Application) : AndroidViewModel(application) {
@@ -91,7 +97,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         whitelistedPlaylists = state.whitelistedPlaylists,
                         breakGateEnabled = state.breakGateEnabled,
                         dopamineWalletEnabled = state.dopamineWalletEnabled,
-                        dopamineWallet = state.dopamineWallet
+                        dopamineWallet = state.dopamineWallet,
+                        timetableSlots = state.timetableSlots,
+                        nextSchedulePreview = TimetableSortHelper.findNextUpcoming(state.timetableSlots)
                     )
                     if (!aiFieldsHydrated) {
                         aiFieldsHydrated = true
@@ -113,7 +121,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 permissions = PermissionUtils.checkAll(context),
-                headphonesConnected = soundManager.areHeadphonesConnected()
+                headphonesConnected = soundManager.areHeadphonesConnected(),
+                nextSchedulePreview = TimetableSortHelper.findNextUpcoming(it.timetableSlots)
             )
         }
     }
@@ -368,6 +377,47 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearStatusMessage() {
         _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    fun upsertTimetableSlot(slot: StudyScheduleSlot) {
+        viewModelScope.launch {
+            val updated = preferences.upsertTimetableSlot(slot)
+            StudyAlarmScheduler.syncAll(context, updated)
+        }
+    }
+
+    fun deleteTimetableSlot(slot: StudyScheduleSlot) {
+        viewModelScope.launch {
+            StudyAlarmScheduler.cancelSlot(context, slot)
+            preferences.deleteTimetableSlot(slot.id)
+        }
+    }
+
+    fun toggleTimetableSlot(slot: StudyScheduleSlot, enabled: Boolean) {
+        viewModelScope.launch {
+            val updated = preferences.toggleTimetableSlotEnabled(slot.id, enabled)
+            StudyAlarmScheduler.syncAll(context, updated)
+        }
+    }
+
+    fun addSampleTimetablePlan() {
+        viewModelScope.launch {
+            val sample = StudyScheduleSlot.sampleEveningPlan()
+            preferences.saveTimetableSlots(sample)
+            StudyAlarmScheduler.syncAll(context, sample)
+            _uiState.update { it.copy(statusMessage = "Added 3 Hard→Easy study alarms.") }
+        }
+    }
+
+    fun syncTimetableAlarms() {
+        viewModelScope.launch {
+            val slots = preferences.getTimetableSlots()
+            StudyAlarmScheduler.syncAll(context, slots)
+            val activeCount = slots.count { it.enabled }
+            _uiState.update {
+                it.copy(statusMessage = "Synced $activeCount active study alarm${if (activeCount == 1) "" else "s"}.")
+            }
+        }
     }
 
     override fun onCleared() {

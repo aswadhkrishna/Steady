@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.steady.focus.feature.timetable.StudyScheduleSlot
 import com.steady.focus.feature.tutor.data.AiProvider
 import com.steady.focus.feature.tutor.data.ChatMessage
 import kotlinx.coroutines.flow.Flow
@@ -91,7 +92,8 @@ data class SteadyState(
     val temporaryUnlocks: Map<String, Long> = emptyMap(),
     val dopamineWalletEnabled: Boolean = true,
     val dopamineWallet: DopamineWallet = DopamineWallet(dateKey = LocalDate.now().toString()),
-    val savedNotes: List<SavedStudyNote> = emptyList()
+    val savedNotes: List<SavedStudyNote> = emptyList(),
+    val timetableSlots: List<StudyScheduleSlot> = emptyList()
 ) {
     val isSessionActive: Boolean
         get() = sessionEndTimeMillis > System.currentTimeMillis()
@@ -132,6 +134,7 @@ class SteadyPreferences(private val context: Context) {
         val DOPAMINE_WALLET_ENABLED = booleanPreferencesKey("dopamine_wallet_enabled")
         val DOPAMINE_WALLET_JSON = stringPreferencesKey("dopamine_wallet_json")
         val SAVED_NOTES_JSON = stringPreferencesKey("saved_notes_json")
+        val TIMETABLE_SLOTS_JSON = stringPreferencesKey("timetable_slots_json")
     }
 
     val stateFlow: Flow<SteadyState> = context.dataStore.data.map { prefs ->
@@ -149,6 +152,7 @@ class SteadyPreferences(private val context: Context) {
         val wallet = decodeWallet(prefs[Keys.DOPAMINE_WALLET_JSON], today)
         val notes = decodeList<SavedStudyNote>(prefs[Keys.SAVED_NOTES_JSON])
             .sortedByDescending { it.createdAtMillis }
+        val timetableSlots = decodeList<StudyScheduleSlot>(prefs[Keys.TIMETABLE_SLOTS_JSON])
 
         SteadyState(
             blockedPackages = prefs[Keys.BLOCKED_PACKAGES] ?: emptySet(),
@@ -170,7 +174,8 @@ class SteadyPreferences(private val context: Context) {
             temporaryUnlocks = unlocks,
             dopamineWalletEnabled = prefs[Keys.DOPAMINE_WALLET_ENABLED] ?: true,
             dopamineWallet = wallet,
-            savedNotes = notes
+            savedNotes = notes,
+            timetableSlots = timetableSlots
         )
     }
 
@@ -436,6 +441,57 @@ class SteadyPreferences(private val context: Context) {
             val existing = decodeList<SavedStudyNote>(prefs[Keys.SAVED_NOTES_JSON])
             prefs[Keys.SAVED_NOTES_JSON] = json.encodeToString(existing.filterNot { it.id == noteId })
         }
+    }
+
+    suspend fun getTimetableSlots(): List<StudyScheduleSlot> {
+        val prefs = context.dataStore.data.first()
+        return decodeList(prefs[Keys.TIMETABLE_SLOTS_JSON])
+    }
+
+    suspend fun saveTimetableSlots(slots: List<StudyScheduleSlot>) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.TIMETABLE_SLOTS_JSON] = json.encodeToString(slots)
+        }
+    }
+
+    suspend fun upsertTimetableSlot(slot: StudyScheduleSlot): List<StudyScheduleSlot> {
+        var result: List<StudyScheduleSlot> = emptyList()
+        context.dataStore.edit { prefs ->
+            val existing = decodeList<StudyScheduleSlot>(prefs[Keys.TIMETABLE_SLOTS_JSON])
+            val index = existing.indexOfFirst { it.id == slot.id }
+            val updated = if (index >= 0) {
+                existing.toMutableList().apply { this[index] = slot }
+            } else {
+                existing + slot
+            }
+            prefs[Keys.TIMETABLE_SLOTS_JSON] = json.encodeToString(updated)
+            result = updated
+        }
+        return result
+    }
+
+    suspend fun deleteTimetableSlot(slotId: String): List<StudyScheduleSlot> {
+        var result: List<StudyScheduleSlot> = emptyList()
+        context.dataStore.edit { prefs ->
+            val existing = decodeList<StudyScheduleSlot>(prefs[Keys.TIMETABLE_SLOTS_JSON])
+            val updated = existing.filterNot { it.id == slotId }
+            prefs[Keys.TIMETABLE_SLOTS_JSON] = json.encodeToString(updated)
+            result = updated
+        }
+        return result
+    }
+
+    suspend fun toggleTimetableSlotEnabled(slotId: String, enabled: Boolean): List<StudyScheduleSlot> {
+        var result: List<StudyScheduleSlot> = emptyList()
+        context.dataStore.edit { prefs ->
+            val existing = decodeList<StudyScheduleSlot>(prefs[Keys.TIMETABLE_SLOTS_JSON])
+            val updated = existing.map { slot ->
+                if (slot.id == slotId) slot.copy(enabled = enabled) else slot
+            }
+            prefs[Keys.TIMETABLE_SLOTS_JSON] = json.encodeToString(updated)
+            result = updated
+        }
+        return result
     }
 
     private fun decodeWallet(raw: String?, today: String): DopamineWallet {

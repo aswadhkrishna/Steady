@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Headphones
@@ -68,6 +69,9 @@ import com.steady.focus.core.design.SteadyColors
 import com.steady.focus.core.design.SteadyTypeTokens
 import com.steady.focus.feature.blocker.PermissionUtils
 import com.steady.focus.feature.study.AddWhitelistDialog
+import com.steady.focus.feature.timetable.AddTimetableSlotSheet
+import com.steady.focus.feature.timetable.StudyScheduleSlot
+import com.steady.focus.feature.timetable.TimetableSheet
 import com.steady.focus.feature.tutor.data.AiProvider
 
 @Composable
@@ -79,6 +83,9 @@ fun VaultScreen(
 
     var showAppPicker by remember { mutableStateOf(false) }
     var showAddStudySource by remember { mutableStateOf(false) }
+    var showTimetableSheet by remember { mutableStateOf(false) }
+    var showAddSlotSheet by remember { mutableStateOf(false) }
+    var editingSlot by remember { mutableStateOf<StudyScheduleSlot?>(null) }
     var pendingBucket by remember { mutableStateOf(SoundBucket.CLEAN) }
     var showApiKey by remember { mutableStateOf(false) }
 
@@ -123,6 +130,40 @@ fun VaultScreen(
             onDismiss = {
                 viewModel.clearStatusMessage()
                 showAddStudySource = false
+            }
+        )
+    }
+
+    if (showTimetableSheet) {
+        TimetableSheet(
+            slots = state.timetableSlots,
+            nextPreview = state.nextSchedulePreview,
+            onToggleSlot = viewModel::toggleTimetableSlot,
+            onEditSlot = { slot ->
+                editingSlot = slot
+                showAddSlotSheet = true
+            },
+            onDeleteSlot = viewModel::deleteTimetableSlot,
+            onAddNewSlot = {
+                editingSlot = null
+                showAddSlotSheet = true
+            },
+            onAddSamplePlan = viewModel::addSampleTimetablePlan,
+            onDismiss = { showTimetableSheet = false }
+        )
+    }
+
+    if (showAddSlotSheet) {
+        AddTimetableSlotSheet(
+            initialSlot = editingSlot,
+            onSave = { slot ->
+                viewModel.upsertTimetableSlot(slot)
+                showAddSlotSheet = false
+                editingSlot = null
+            },
+            onDismiss = {
+                showAddSlotSheet = false
+                editingSlot = null
             }
         )
     }
@@ -772,6 +813,96 @@ fun VaultScreen(
             }
         }
 
+        // Study Timetable & Alarms
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "STUDY TIMETABLE & ALARMS",
+                style = SteadyTypeTokens.SectionHeader
+            )
+        }
+
+        item {
+            val activeCount = state.timetableSlots.count { it.enabled }
+            val nextText = state.nextSchedulePreview?.let {
+                "Next: ${it.slot.subject} • ${it.slot.formattedTime()} (${it.countdownLabel})"
+            } ?: "No active study alarms scheduled"
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SteadyColors.SurfaceElevated)
+                    .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Alarm,
+                            contentDescription = null,
+                            tint = SteadyColors.AccentMint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "$activeCount active alarm${if (activeCount == 1) "" else "s"}",
+                                style = SteadyTypeTokens.RowTitle
+                            )
+                            Text(
+                                text = nextText,
+                                style = SteadyTypeTokens.Caption
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { showTimetableSheet = true },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SteadyColors.AccentMint,
+                            contentColor = SteadyColors.BgPrimary
+                        )
+                    ) {
+                        Text(
+                            text = "Manage Timetable",
+                            style = SteadyTypeTokens.Caption.copy(color = SteadyColors.BgPrimary)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(SteadyColors.BgPrimary)
+                            .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(14.dp))
+                            .clickable(onClick = viewModel::syncTimetableAlarms)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Sync Alarms",
+                            style = SteadyTypeTokens.Caption.copy(color = SteadyColors.TextPrimary)
+                        )
+                    }
+                }
+            }
+        }
+
         // Section 6: Android Permissions & Battery
         item {
             Spacer(modifier = Modifier.height(4.dp))
@@ -820,6 +951,15 @@ fun VaultScreen(
                 subtitle = "Prevents Android from killing the blocker service",
                 granted = state.permissions.batteryOptimizationIgnored,
                 onClick = { context.startActivity(PermissionUtils.batteryOptimizationIntent(context)) }
+            )
+        }
+
+        item {
+            PermissionRow(
+                title = "Exact Study Alarms",
+                subtitle = "Wakes your phone at the exact scheduled study time",
+                granted = state.permissions.exactAlarm,
+                onClick = { context.startActivity(PermissionUtils.exactAlarmPermissionIntent(context)) }
             )
         }
     }
