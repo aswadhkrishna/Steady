@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -302,6 +303,23 @@ fun TutorScreen(
                             onCopy = {
                                 clipboard.setText(AnnotatedString(msg.content))
                                 copiedMessageId = msg.id
+                            },
+                            onSavePdf = {
+                                viewModel.saveMessageAsPdfNote(msg) { res ->
+                                    res.onSuccess { title ->
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Saved PDF: $title",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }.onFailure {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Failed to save PDF.",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
                             }
                         )
                     }
@@ -422,7 +440,8 @@ fun TutorScreen(
 private fun ChatBubble(
     message: ChatMessage,
     copied: Boolean,
-    onCopy: () -> Unit
+    onCopy: () -> Unit,
+    onSavePdf: () -> Unit = {}
 ) {
     val isUser = message.role == ChatRole.USER
     Row(
@@ -452,26 +471,51 @@ private fun ChatBubble(
             )
             if (!isUser) {
                 Row(
-                    modifier = Modifier
-                        .align(Alignment.End)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onCopy)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.align(Alignment.End),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ContentCopy,
-                        contentDescription = "Copy",
-                        tint = if (copied) SteadyColors.AccentMint else SteadyColors.TextMuted,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = if (copied) "Copied" else "Copy",
-                        style = SteadyTypeTokens.Caption.copy(
-                            color = if (copied) SteadyColors.AccentMint else SteadyColors.TextMuted
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onSavePdf)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Description,
+                            contentDescription = "Save PDF",
+                            tint = SteadyColors.AccentMint,
+                            modifier = Modifier.size(13.dp)
                         )
-                    )
+                        Text(
+                            text = "Save PDF",
+                            style = SteadyTypeTokens.Caption.copy(color = SteadyColors.AccentMint)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onCopy)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentCopy,
+                            contentDescription = "Copy",
+                            tint = if (copied) SteadyColors.AccentMint else SteadyColors.TextMuted,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (copied) "Copied" else "Copy",
+                            style = SteadyTypeTokens.Caption.copy(
+                                color = if (copied) SteadyColors.AccentMint else SteadyColors.TextMuted
+                            )
+                        )
+                    }
                 }
             }
         }

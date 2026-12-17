@@ -90,7 +90,8 @@ data class SteadyState(
     val unlockGraceMinutes: Int = 10,
     val temporaryUnlocks: Map<String, Long> = emptyMap(),
     val dopamineWalletEnabled: Boolean = true,
-    val dopamineWallet: DopamineWallet = DopamineWallet(dateKey = LocalDate.now().toString())
+    val dopamineWallet: DopamineWallet = DopamineWallet(dateKey = LocalDate.now().toString()),
+    val savedNotes: List<SavedStudyNote> = emptyList()
 ) {
     val isSessionActive: Boolean
         get() = sessionEndTimeMillis > System.currentTimeMillis()
@@ -130,6 +131,7 @@ class SteadyPreferences(private val context: Context) {
         val TEMPORARY_UNLOCKS_JSON = stringPreferencesKey("temporary_unlocks_json")
         val DOPAMINE_WALLET_ENABLED = booleanPreferencesKey("dopamine_wallet_enabled")
         val DOPAMINE_WALLET_JSON = stringPreferencesKey("dopamine_wallet_json")
+        val SAVED_NOTES_JSON = stringPreferencesKey("saved_notes_json")
     }
 
     val stateFlow: Flow<SteadyState> = context.dataStore.data.map { prefs ->
@@ -145,6 +147,8 @@ class SteadyPreferences(private val context: Context) {
         val unlocks = decodeMap(prefs[Keys.TEMPORARY_UNLOCKS_JSON])
         val today = LocalDate.now().toString()
         val wallet = decodeWallet(prefs[Keys.DOPAMINE_WALLET_JSON], today)
+        val notes = decodeList<SavedStudyNote>(prefs[Keys.SAVED_NOTES_JSON])
+            .sortedByDescending { it.createdAtMillis }
 
         SteadyState(
             blockedPackages = prefs[Keys.BLOCKED_PACKAGES] ?: emptySet(),
@@ -165,7 +169,8 @@ class SteadyPreferences(private val context: Context) {
             unlockGraceMinutes = (prefs[Keys.UNLOCK_GRACE_MINUTES] ?: 10).coerceIn(1, 60),
             temporaryUnlocks = unlocks,
             dopamineWalletEnabled = prefs[Keys.DOPAMINE_WALLET_ENABLED] ?: true,
-            dopamineWallet = wallet
+            dopamineWallet = wallet,
+            savedNotes = notes
         )
     }
 
@@ -415,6 +420,22 @@ class SteadyPreferences(private val context: Context) {
             resultWallet = updated
         }
         return resultWallet
+    }
+
+    suspend fun saveStudyNote(note: SavedStudyNote) {
+        context.dataStore.edit { prefs ->
+            val existing = decodeList<SavedStudyNote>(prefs[Keys.SAVED_NOTES_JSON])
+            val updated = (listOf(note) + existing.filterNot { it.id == note.id })
+                .sortedByDescending { it.createdAtMillis }
+            prefs[Keys.SAVED_NOTES_JSON] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun deleteStudyNote(noteId: String) {
+        context.dataStore.edit { prefs ->
+            val existing = decodeList<SavedStudyNote>(prefs[Keys.SAVED_NOTES_JSON])
+            prefs[Keys.SAVED_NOTES_JSON] = json.encodeToString(existing.filterNot { it.id == noteId })
+        }
     }
 
     private fun decodeWallet(raw: String?, today: String): DopamineWallet {

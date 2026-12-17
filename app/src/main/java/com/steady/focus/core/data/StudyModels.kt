@@ -51,3 +51,39 @@ data class ResolvedStreams(
     val description: String = "",
     val transcriptText: String = ""
 )
+
+@Serializable
+enum class NoteSourceType {
+    YOUTUBE,
+    MANUAL
+}
+
+@Serializable
+data class KeyDefinition(
+    val term: String = "",
+    val definition: String = ""
+)
+
+@Serializable
+data class StructuredStudyNote(
+    val title: String = "",
+    val subject: String = "General",
+    val summary: String = "",
+    val keyDefinitions: List<KeyDefinition> = emptyList(),
+    val revisionPoints: List<String> = emptyList(),
+    val formulasOrFacts: List<String> = emptyList(),
+    val likelyExamQuestions: List<String> = emptyList()
+)
+
+@Serializable
+data class SavedStudyNote(
+    val id: String,
+    val title: String,
+    val subject: String = "General",
+    val sourceType: NoteSourceType = NoteSourceType.MANUAL,
+    val sourceLabel: String = "",
+    val structuredNote: StructuredStudyNote? = null,
+    val rawBody: String = "",
+    val pdfFilePath: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)

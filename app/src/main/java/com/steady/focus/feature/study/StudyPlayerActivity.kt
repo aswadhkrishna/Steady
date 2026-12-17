@@ -1,5 +1,6 @@
 package com.steady.focus.feature.study
 
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
@@ -34,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
@@ -59,6 +61,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,16 +79,23 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
+import com.steady.focus.MainActivity
 import com.steady.focus.core.data.DopamineRules
 import com.steady.focus.core.data.DopamineWallet
+import com.steady.focus.core.data.NoteSourceType
 import com.steady.focus.core.data.ResolvedStreams
+import com.steady.focus.core.data.SavedStudyNote
 import com.steady.focus.core.data.SteadyPreferences
+import com.steady.focus.core.data.SteadyState
 import com.steady.focus.core.data.VideoStreamOption
 import com.steady.focus.core.design.SteadyColors
+import com.steady.focus.core.design.SteadyDestination
 import com.steady.focus.core.design.SteadyTheme
 import com.steady.focus.core.design.SteadyTypeTokens
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 class StudyPlayerActivity : ComponentActivity() {
@@ -141,10 +151,14 @@ private fun StudyPlayerScreen(
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val preferences = remember { SteadyPreferences(context.applicationContext) }
+    val scope = rememberCoroutineScope()
     var sessionEndMillis by remember { mutableLongStateOf(0L) }
     var sessionRemainingSec by remember { mutableLongStateOf(0L) }
     var wallet by remember { mutableStateOf(DopamineWallet()) }
     var studyTopic by remember { mutableStateOf("") }
+    var isDraftingPdf by remember { mutableStateOf(false) }
+    var generatedNote by remember { mutableStateOf<SavedStudyNote?>(null) }
+    var pdfError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         preferences.stateFlow.collect { state ->
@@ -527,54 +541,156 @@ private fun StudyPlayerScreen(
                     )
                 }
 
-                // Finish & Earn (5 FAQ) Pill Button
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                // Finish & Earn (5 FAQ) + Make PDF Note
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                if (alreadyQuizzedToday) SteadyColors.SurfaceElevated
-                                else SteadyColors.AccentMint
-                            )
-                            .border(
-                                1.dp,
-                                if (alreadyQuizzedToday) SteadyColors.BorderHairline else SteadyColors.AccentMint,
-                                RoundedCornerShape(999.dp)
-                            )
-                            .clickable(enabled = !alreadyQuizzedToday) {
-                                hasTriggeredAutoQuiz = true
-                                launchLectureFaq()
-                            }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Bolt,
-                            contentDescription = null,
-                            tint = if (alreadyQuizzedToday) SteadyColors.TextMuted else SteadyColors.BgPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = when {
-                                alreadyQuizzedToday -> "Already Quizzed Today"
-                                wallet.pointsEarnedToday >= DopamineRules.MAX_DAILY_POINTS -> "Finish & Earn (30/30 Maxed)"
-                                else -> "Finish & Earn (5 FAQ)"
-                            },
-                            style = SteadyTypeTokens.Caption.copy(
-                                color = if (alreadyQuizzedToday) SteadyColors.TextMuted else SteadyColors.BgPrimary
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (alreadyQuizzedToday) SteadyColors.SurfaceElevated
+                                    else SteadyColors.AccentMint
+                                )
+                                .border(
+                                    1.dp,
+                                    if (alreadyQuizzedToday) SteadyColors.BorderHairline else SteadyColors.AccentMint,
+                                    RoundedCornerShape(999.dp)
+                                )
+                                .clickable(enabled = !alreadyQuizzedToday) {
+                                    hasTriggeredAutoQuiz = true
+                                    launchLectureFaq()
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Bolt,
+                                contentDescription = null,
+                                tint = if (alreadyQuizzedToday) SteadyColors.TextMuted else SteadyColors.BgPrimary,
+                                modifier = Modifier.size(16.dp)
                             )
+                            Text(
+                                text = when {
+                                    alreadyQuizzedToday -> "Already Quizzed"
+                                    wallet.pointsEarnedToday >= DopamineRules.MAX_DAILY_POINTS -> "5 FAQ (30/30 Max)"
+                                    else -> "Finish & Earn (5 FAQ)"
+                                },
+                                style = SteadyTypeTokens.Caption.copy(
+                                    color = if (alreadyQuizzedToday) SteadyColors.TextMuted else SteadyColors.BgPrimary
+                                )
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(SteadyColors.SurfaceElevated)
+                                .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(999.dp))
+                                .clickable(enabled = !isDraftingPdf && !isResolving) {
+                                    isDraftingPdf = true
+                                    pdfError = null
+                                    scope.launch {
+                                        val latestState = preferences.stateFlow.first()
+                                        val streams = resolvedStreams
+                                        StudyNoteCreator.createAndSaveNote(
+                                            context = context,
+                                            preferences = preferences,
+                                            state = latestState,
+                                            title = streams?.title ?: initialTitle,
+                                            subject = latestState.currentStudyTopic.ifBlank { "General" },
+                                            sourceType = NoteSourceType.YOUTUBE,
+                                            sourceLabel = streams?.channelName.orEmpty().ifBlank { initialChannel },
+                                            description = streams?.description.orEmpty(),
+                                            transcriptText = streams?.transcriptText.orEmpty(),
+                                            useAiPolish = latestState.isAiConfigured
+                                        ).onSuccess { saved ->
+                                            generatedNote = saved
+                                            isDraftingPdf = false
+                                        }.onFailure { err ->
+                                            pdfError = err.message ?: "PDF generation failed."
+                                            isDraftingPdf = false
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Description,
+                                contentDescription = null,
+                                tint = SteadyColors.AccentMint,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isDraftingPdf) "Drafting..." else "Make PDF Note",
+                                style = SteadyTypeTokens.Caption.copy(color = SteadyColors.TextPrimary)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${wallet.pointsEarnedToday}/${DopamineRules.MAX_DAILY_POINTS} pts • ${watchedSeconds}s watched",
+                            style = SteadyTypeTokens.MetricMono.copy(color = SteadyColors.TextMuted)
+                        )
+                        if (isDraftingPdf) {
+                            Text(
+                                text = "Drafting revision PDF...",
+                                style = SteadyTypeTokens.Caption.copy(color = SteadyColors.AccentMint)
+                            )
+                        }
+                    }
+
+                    if (!pdfError.isNullOrBlank()) {
+                        Text(
+                            text = pdfError.orEmpty(),
+                            style = SteadyTypeTokens.Caption.copy(color = SteadyColors.SemanticRoastRed)
                         )
                     }
 
-                    Text(
-                        text = "${wallet.pointsEarnedToday}/${DopamineRules.MAX_DAILY_POINTS} pts • ${watchedSeconds}s",
-                        style = SteadyTypeTokens.MetricMono.copy(color = SteadyColors.TextMuted)
-                    )
+                    val noteReady = generatedNote
+                    if (noteReady != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(SteadyColors.SurfaceElevated)
+                                .border(1.dp, SteadyColors.AccentMint.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "PDF Saved",
+                                style = SteadyTypeTokens.Caption.copy(color = SteadyColors.AccentMint)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                TextButton(onClick = { StudyPdfGenerator.openPdf(context, noteReady.pdfFilePath) }) {
+                                    Text("Open PDF", color = SteadyColors.AccentMint)
+                                }
+                                TextButton(onClick = {
+                                    val navIntent = Intent(context, MainActivity::class.java).apply {
+                                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                        putExtra(MainActivity.EXTRA_OPEN_TAB, SteadyDestination.Study.route)
+                                        putExtra(MainActivity.EXTRA_STUDY_SUBTAB, "NOTES")
+                                    }
+                                    context.startActivity(navIntent)
+                                }) {
+                                    Text("View in Notes", color = SteadyColors.TextPrimary)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Speed chips

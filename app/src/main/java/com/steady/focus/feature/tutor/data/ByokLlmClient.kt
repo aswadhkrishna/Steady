@@ -1,5 +1,7 @@
 package com.steady.focus.feature.tutor.data
 
+import com.steady.focus.core.data.KeyDefinition
+import com.steady.focus.core.data.StructuredStudyNote
 import com.steady.focus.feature.blocker.OneWordQuestion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -232,6 +234,86 @@ object ByokLlmClient {
             )
 
             parseQuizPayload(raw, cleanTitle, maxQuestions = 5)
+        }
+    }
+
+    suspend fun generateStructuredStudyNote(
+        provider: AiProvider,
+        apiKey: String,
+        model: String,
+        title: String,
+        subjectHint: String = "General",
+        channelName: String = "",
+        description: String = "",
+        transcriptText: String = "",
+        rawText: String = ""
+    ): Result<StructuredStudyNote> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmedKey = apiKey.trim()
+            require(trimmedKey.isNotEmpty()) { "Configure your ${provider.displayName} API key in Vault first." }
+            val resolvedModel = model.trim().ifEmpty { provider.defaultModel }
+            val cleanTitle = title.trim().ifBlank { subjectHint.trim().ifBlank { "Study Notes" } }
+
+            val contextBuilder = StringBuilder()
+            contextBuilder.appendLine("Title: $cleanTitle")
+            if (subjectHint.isNotBlank()) contextBuilder.appendLine("Subject: ${subjectHint.trim()}")
+            if (channelName.isNotBlank()) contextBuilder.appendLine("Channel/Source: ${channelName.trim()}")
+            if (description.isNotBlank()) contextBuilder.appendLine("Description: ${description.trim().take(800)}")
+            if (transcriptText.isNotBlank()) contextBuilder.appendLine("Transcript:\n${transcriptText.trim().take(3500)}")
+            if (rawText.isNotBlank()) contextBuilder.appendLine("Raw Notes / Explanation:\n${rawText.trim().take(4000)}")
+
+            val systemPrompt = """
+                You are an expert exam-prep note maker. Turn the provided lecture/notes into a crisp, high-yield, ready-to-study revision sheet.
+                Return ONLY a valid JSON object matching this exact schema:
+                {
+                  "title": "string",
+                  "subject": "string",
+                  "summary": "2-3 sentence high-level overview",
+                  "keyDefinitions": [
+                    { "term": "string", "definition": "clear 1-2 sentence definition" }
+                  ],
+                  "revisionPoints": ["bullet point 1", "bullet point 2"],
+                  "formulasOrFacts": ["formula, rule, or key fact 1"],
+                  "likelyExamQuestions": ["short exam question 1", "short exam question 2"]
+                }
+                Rules:
+                - Include 3-6 keyDefinitions, 5-8 revisionPoints, 2-5 formulasOrFacts, and 3-5 likelyExamQuestions.
+                - Keep language crisp, clear, and exam-focused.
+                - Do NOT include markdown fences or extra text outside the JSON object.
+            """.trimIndent()
+
+            val raw = executeCompletion(
+                provider = provider,
+                apiKey = trimmedKey,
+                model = resolvedModel,
+                systemPrompt = systemPrompt,
+                messages = listOf(
+                    ChatMessage(
+                        id = "study_note_req",
+                        role = ChatRole.USER,
+                        content = "Create structured exam revision notes from:\n\n$contextBuilder",
+                        timestampMillis = System.currentTimeMillis()
+                    )
+                ),
+                jsonMode = true,
+                temperature = 0.25
+            )
+
+            val cleaned = extractJsonObject(raw)
+            val parsed = json.decodeFromString<StructuredStudyNote>(cleaned)
+            parsed.copy(
+                title = parsed.title.trim().ifBlank { cleanTitle },
+                subject = parsed.subject.trim().ifBlank { subjectHint.trim().ifBlank { "General" } },
+                summary = parsed.summary.trim(),
+                keyDefinitions = parsed.keyDefinitions.mapNotNull {
+                    val t = it.term.trim()
+                    val d = it.definition.trim()
+                    if (t.isNotEmpty() && d.isNotEmpty()) KeyDefinition(t, d) else null
+                },
+                revisionPoints = parsed.revisionPoints.map { it.trim() }.filter { it.isNotEmpty() },
+                formulasOrFacts = parsed.formulasOrFacts.map { it.trim() }.filter { it.isNotEmpty() },
+                likelyExamQuestions = parsed.likelyExamQuestions.map { it.trim() }.filter { it.isNotEmpty() }
+            )
         }
     }
 

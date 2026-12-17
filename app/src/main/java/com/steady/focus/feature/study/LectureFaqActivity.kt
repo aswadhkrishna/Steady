@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,6 +58,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.steady.focus.MainActivity
 import com.steady.focus.core.audio.MemeSoundManager
 import com.steady.focus.core.data.DopamineRules
+import com.steady.focus.core.data.NoteSourceType
+import com.steady.focus.core.data.SavedStudyNote
 import com.steady.focus.core.data.SteadyPreferences
 import com.steady.focus.core.data.SteadyState
 import com.steady.focus.core.design.SteadyColors
@@ -176,6 +180,7 @@ private fun LectureFaqScreen(
     onOpenVault: () -> Unit,
     onClose: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var stage by remember { mutableStateOf<LectureFaqStage>(LectureFaqStage.Loading) }
     var currentIndex by remember { mutableIntStateOf(0) }
@@ -183,6 +188,9 @@ private fun LectureFaqScreen(
     var correctCount by remember { mutableIntStateOf(0) }
     var pointsEarnedThisQuiz by remember { mutableIntStateOf(0) }
     var markedQuizzed by remember { mutableStateOf(false) }
+    var isDraftingPdf by remember { mutableStateOf(false) }
+    var savedPdfNote by remember { mutableStateOf<SavedStudyNote?>(null) }
+    var pdfError by remember { mutableStateOf<String?>(null) }
 
     suspend fun loadQuiz() {
         stage = LectureFaqStage.Loading
@@ -649,6 +657,103 @@ private fun LectureFaqScreen(
                             text = "Today's Wallet: ${wallet.pointsEarnedToday}/${DopamineRules.MAX_DAILY_POINTS} pts • ${wallet.remainingMinutes}m left",
                             style = SteadyTypeTokens.Body.copy(color = SteadyColors.TextMuted)
                         )
+
+                        if (isDraftingPdf) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    color = SteadyColors.AccentMint,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Drafting revision PDF...",
+                                    style = SteadyTypeTokens.Caption.copy(color = SteadyColors.AccentMint)
+                                )
+                            }
+                        }
+
+                        if (!pdfError.isNullOrBlank()) {
+                            Text(
+                                text = pdfError.orEmpty(),
+                                style = SteadyTypeTokens.Caption.copy(color = SteadyColors.SemanticRoastRed)
+                            )
+                        }
+
+                        val readyNote = savedPdfNote
+                        if (readyNote != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { StudyPdfGenerator.openPdf(context, readyNote.pdfFilePath) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Open PDF", color = SteadyColors.AccentMint)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val navIntent = Intent(context, MainActivity::class.java).apply {
+                                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                            putExtra(MainActivity.EXTRA_OPEN_TAB, SteadyDestination.Study.route)
+                                            putExtra(MainActivity.EXTRA_STUDY_SUBTAB, "NOTES")
+                                        }
+                                        context.startActivity(navIntent)
+                                        onClose()
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("View in Notes", color = SteadyColors.TextPrimary)
+                                }
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    isDraftingPdf = true
+                                    pdfError = null
+                                    scope.launch {
+                                        val latest = preferences.stateFlow.first()
+                                        StudyNoteCreator.createAndSaveNote(
+                                            context = context,
+                                            preferences = preferences,
+                                            state = latest,
+                                            title = videoTitle,
+                                            subject = latest.currentStudyTopic.ifBlank { studyTopic.ifBlank { "General" } },
+                                            sourceType = NoteSourceType.YOUTUBE,
+                                            sourceLabel = channelName,
+                                            description = description,
+                                            transcriptText = transcript,
+                                            useAiPolish = latest.isAiConfigured
+                                        ).onSuccess { created ->
+                                            savedPdfNote = created
+                                            isDraftingPdf = false
+                                        }.onFailure { err ->
+                                            pdfError = err.message ?: "Failed to generate PDF."
+                                            isDraftingPdf = false
+                                        }
+                                    }
+                                },
+                                enabled = !isDraftingPdf,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Description,
+                                    contentDescription = null,
+                                    tint = SteadyColors.AccentMint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text("Make PDF Note", color = SteadyColors.TextPrimary)
+                            }
+                        }
 
                         Button(
                             onClick = onClose,

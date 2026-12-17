@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.steady.focus.core.data.DopamineWallet
+import com.steady.focus.core.data.NoteSourceType
+import com.steady.focus.core.data.SavedStudyNote
 import com.steady.focus.core.data.SteadyPreferences
 import com.steady.focus.core.data.StudyVideoItem
 import com.steady.focus.core.data.WhitelistedChannel
@@ -14,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -29,7 +32,11 @@ data class StudyUiState(
     val isSessionActive: Boolean = false,
     val remainingSeconds: Long = 0L,
     val dopamineWalletEnabled: Boolean = true,
-    val dopamineWallet: DopamineWallet = DopamineWallet()
+    val dopamineWallet: DopamineWallet = DopamineWallet(),
+    val savedNotes: List<SavedStudyNote> = emptyList(),
+    val aiConfigured: Boolean = false,
+    val isGeneratingNote: Boolean = false,
+    val noteErrorMessage: String? = null
 )
 
 class StudyViewModel(application: Application) : AndroidViewModel(application) {
@@ -60,7 +67,9 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
                         isSessionActive = active,
                         remainingSeconds = remaining,
                         dopamineWalletEnabled = state.dopamineWalletEnabled,
-                        dopamineWallet = state.dopamineWallet
+                        dopamineWallet = state.dopamineWallet,
+                        savedNotes = state.savedNotes,
+                        aiConfigured = state.isAiConfigured
                     )
                 }
 
@@ -180,5 +189,53 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearStatusMessage() {
         _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    fun clearNoteError() {
+        _uiState.update { it.copy(noteErrorMessage = null) }
+    }
+
+    fun createManualNote(
+        title: String,
+        subject: String,
+        body: String,
+        aiPolish: Boolean,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isGeneratingNote = true, noteErrorMessage = null) }
+            val latestState = preferences.stateFlow.first()
+            StudyNoteCreator.createAndSaveNote(
+                context = getApplication<Application>().applicationContext,
+                preferences = preferences,
+                state = latestState,
+                title = title,
+                subject = subject,
+                sourceType = NoteSourceType.MANUAL,
+                sourceLabel = "Personal Note",
+                rawText = body,
+                useAiPolish = aiPolish
+            ).onSuccess {
+                _uiState.update { it.copy(isGeneratingNote = false) }
+                onSuccess()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isGeneratingNote = false,
+                        noteErrorMessage = err.message ?: "Failed to save note."
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteNote(noteId: String) {
+        viewModelScope.launch {
+            val target = _uiState.value.savedNotes.firstOrNull { it.id == noteId }
+            if (target != null) {
+                StudyPdfGenerator.deletePdfFile(target.pdfFilePath)
+            }
+            preferences.deleteStudyNote(noteId)
+        }
     }
 }

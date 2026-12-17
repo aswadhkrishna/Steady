@@ -34,6 +34,7 @@ import com.steady.focus.feature.vault.VaultScreen
 class MainActivity : ComponentActivity() {
 
     private var pendingTabRoute by mutableStateOf<String?>(null)
+    private var pendingStudySubTab by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,11 +43,14 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         pendingTabRoute = intent?.getStringExtra(EXTRA_OPEN_TAB)
+        pendingStudySubTab = intent?.getStringExtra(EXTRA_STUDY_SUBTAB)
         setContent {
             SteadyTheme {
                 SteadyRoot(
                     pendingTabRoute = pendingTabRoute,
-                    onConsumePendingTab = { pendingTabRoute = null }
+                    pendingStudySubTab = pendingStudySubTab,
+                    onConsumePendingTab = { pendingTabRoute = null },
+                    onConsumePendingStudySubTab = { pendingStudySubTab = null }
                 )
             }
         }
@@ -56,17 +60,21 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingTabRoute = intent.getStringExtra(EXTRA_OPEN_TAB)
+        pendingStudySubTab = intent.getStringExtra(EXTRA_STUDY_SUBTAB)
     }
 
     companion object {
         const val EXTRA_OPEN_TAB = "extra_open_tab"
+        const val EXTRA_STUDY_SUBTAB = "extra_study_subtab"
     }
 }
 
 @Composable
 private fun SteadyRoot(
     pendingTabRoute: String? = null,
-    onConsumePendingTab: () -> Unit = {}
+    pendingStudySubTab: String? = null,
+    onConsumePendingTab: () -> Unit = {},
+    onConsumePendingStudySubTab: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -107,7 +115,10 @@ private fun SteadyRoot(
                 )
             }
             composable(SteadyDestination.Study.route) {
-                StudyScreen()
+                StudyScreen(
+                    pendingSubTab = pendingStudySubTab,
+                    onConsumePendingSubTab = onConsumePendingStudySubTab
+                )
             }
             composable(SteadyDestination.Tutor.route) {
                 TutorScreen(

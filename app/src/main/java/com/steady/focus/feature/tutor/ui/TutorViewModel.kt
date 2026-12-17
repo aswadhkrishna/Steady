@@ -3,7 +3,9 @@ package com.steady.focus.feature.tutor.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.steady.focus.core.data.NoteSourceType
 import com.steady.focus.core.data.SteadyPreferences
+import com.steady.focus.feature.study.StudyNoteCreator
 import com.steady.focus.feature.tutor.data.AiProvider
 import com.steady.focus.feature.tutor.data.ByokLlmClient
 import com.steady.focus.feature.tutor.data.ChatMessage
@@ -122,5 +124,33 @@ class TutorViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun saveMessageAsPdfNote(
+        message: ChatMessage,
+        onResult: (Result<String>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val state = preferences.stateFlow.first()
+            val firstLine = message.content.lineSequence()
+                .firstOrNull { it.isNotBlank() }
+                .orEmpty()
+                .replace(Regex("^[#*\\-\\s]+"), "")
+                .take(48)
+                .ifBlank { state.currentStudyTopic.ifBlank { "Tutor Note" } }
+
+            val result = StudyNoteCreator.createAndSaveNote(
+                context = getApplication<Application>().applicationContext,
+                preferences = preferences,
+                state = state,
+                title = firstLine,
+                subject = state.currentStudyTopic.ifBlank { "Tutor" },
+                sourceType = NoteSourceType.MANUAL,
+                sourceLabel = "${state.aiProvider.displayName} Tutor",
+                rawText = message.content,
+                useAiPolish = false
+            ).map { it.title }
+            onResult(result)
+        }
     }
 }

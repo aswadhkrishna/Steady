@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,18 +48,42 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.steady.focus.core.data.DopamineRules
+import com.steady.focus.core.data.SavedStudyNote
 import com.steady.focus.core.data.StudyVideoItem
 import com.steady.focus.core.design.SteadyColors
 import com.steady.focus.core.design.SteadyTypeTokens
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+
+private enum class StudySubTab {
+    LECTURES,
+    NOTES
+}
 
 @Composable
 fun StudyScreen(
+    pendingSubTab: String? = null,
+    onConsumePendingSubTab: () -> Unit = {},
     viewModel: StudyViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var activeSubTab by remember { mutableStateOf(StudySubTab.LECTURES) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var showAddNoteSheet by remember { mutableStateOf(false) }
+    var selectedNote by remember { mutableStateOf<SavedStudyNote?>(null) }
+    var selectedNoteSubject by remember { mutableStateOf("All") }
+
+    LaunchedEffect(pendingSubTab) {
+        if (pendingSubTab == "NOTES") {
+            activeSubTab = StudySubTab.NOTES
+            onConsumePendingSubTab()
+        } else if (pendingSubTab == "LECTURES") {
+            activeSubTab = StudySubTab.LECTURES
+            onConsumePendingSubTab()
+        }
+    }
 
     if (showAddDialog) {
         AddWhitelistDialog(
@@ -75,6 +100,44 @@ fun StudyScreen(
                 showAddDialog = false
             }
         )
+    }
+
+    if (showAddNoteSheet) {
+        AddNoteSheet(
+            isGenerating = state.isGeneratingNote,
+            aiConfigured = state.aiConfigured,
+            errorMessage = state.noteErrorMessage,
+            onSaveNote = { title, subject, body, aiPolish ->
+                viewModel.createManualNote(title, subject, body, aiPolish) {
+                    showAddNoteSheet = false
+                }
+            },
+            onDismiss = {
+                viewModel.clearNoteError()
+                showAddNoteSheet = false
+            }
+        )
+    }
+
+    val openNote = selectedNote
+    if (openNote != null) {
+        NoteDetailSheet(
+            note = openNote,
+            onDelete = viewModel::deleteNote,
+            onDismiss = { selectedNote = null }
+        )
+    }
+
+    val noteSubjects = remember(state.savedNotes) {
+        listOf("All") + state.savedNotes.map { it.subject.ifBlank { "General" } }.distinct()
+    }
+
+    val filteredNotes = remember(state.savedNotes, selectedNoteSubject) {
+        if (selectedNoteSubject == "All") {
+            state.savedNotes
+        } else {
+            state.savedNotes.filter { it.subject.equals(selectedNoteSubject, ignoreCase = true) }
+        }
     }
 
     val filterOptions = remember(state.channels, state.playlists) {
@@ -162,8 +225,13 @@ fun StudyScreen(
                             .background(SteadyColors.AccentMint.copy(alpha = 0.14f))
                             .border(1.dp, SteadyColors.AccentMint.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
                             .clickable {
-                                viewModel.clearStatusMessage()
-                                showAddDialog = true
+                                if (activeSubTab == StudySubTab.LECTURES) {
+                                    viewModel.clearStatusMessage()
+                                    showAddDialog = true
+                                } else {
+                                    viewModel.clearNoteError()
+                                    showAddNoteSheet = true
+                                }
                             }
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -171,13 +239,47 @@ fun StudyScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Add,
-                            contentDescription = "Add Source",
+                            contentDescription = if (activeSubTab == StudySubTab.LECTURES) "Add Source" else "Add Note",
                             tint = SteadyColors.AccentMint,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Add",
+                            text = if (activeSubTab == StudySubTab.LECTURES) "Add" else "Add Note",
                             style = SteadyTypeTokens.Caption.copy(color = SteadyColors.AccentMint)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Segmented toggle: Lectures | Notes
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(SteadyColors.SurfaceElevated)
+                    .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(12.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                StudySubTab.entries.forEach { tab ->
+                    val selected = activeSubTab == tab
+                    val label = if (tab == StudySubTab.LECTURES) "Lectures" else "Notes (${state.savedNotes.size})"
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (selected) SteadyColors.AccentMint else SteadyColors.SurfaceElevated)
+                            .clickable { activeSubTab = tab }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = SteadyTypeTokens.Caption.copy(
+                                color = if (selected) SteadyColors.BgPrimary else SteadyColors.TextMuted
+                            )
                         )
                     }
                 }
@@ -210,6 +312,63 @@ fun StudyScreen(
             }
         }
 
+        if (activeSubTab == StudySubTab.NOTES) {
+            if (noteSubjects.size > 1) {
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(noteSubjects) { subj ->
+                            val selected = selectedNoteSubject == subj
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) SteadyColors.AccentMint else SteadyColors.SurfaceElevated)
+                                    .border(
+                                        1.dp,
+                                        if (selected) SteadyColors.AccentMint else SteadyColors.BorderHairline,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { selectedNoteSubject = subj }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = subj,
+                                    style = SteadyTypeTokens.Caption.copy(
+                                        color = if (selected) SteadyColors.BgPrimary else SteadyColors.TextPrimary
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (filteredNotes.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(SteadyColors.SurfaceElevated)
+                            .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No saved notes yet. Tap \"+ Add Note\" or click \"Make PDF Note\" while watching any Study Tube lecture.",
+                            style = SteadyTypeTokens.Body.copy(color = SteadyColors.TextMuted),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                items(filteredNotes, key = { it.id }) { note ->
+                    SavedNoteRow(
+                        note = note,
+                        onClick = { selectedNote = note }
+                    )
+                }
+            }
+        } else {
         if (filterOptions.size > 1) {
             item {
                 LazyRow(
@@ -298,6 +457,95 @@ fun StudyScreen(
                     }
                 )
             }
+        }
+        }
+    }
+}
+
+@Composable
+private fun SavedNoteRow(
+    note: SavedStudyNote,
+    onClick: () -> Unit
+) {
+    val dateStr = remember(note.createdAtMillis) {
+        SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date(note.createdAtMillis))
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(SteadyColors.SurfaceElevated)
+            .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(SteadyColors.AccentMint.copy(alpha = 0.14f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = note.sourceType.name,
+                        style = SteadyTypeTokens.Caption.copy(color = SteadyColors.AccentMint)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(SteadyColors.BgPrimary)
+                        .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = note.subject,
+                        style = SteadyTypeTokens.Caption
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = dateStr,
+                    style = SteadyTypeTokens.Caption
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(SteadyColors.BgPrimary)
+                        .border(1.dp, SteadyColors.AccentMint.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "PDF",
+                        style = SteadyTypeTokens.Caption.copy(color = SteadyColors.AccentMint)
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = note.title,
+            style = SteadyTypeTokens.RowTitle,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        if (note.sourceLabel.isNotBlank()) {
+            Text(
+                text = note.sourceLabel,
+                style = SteadyTypeTokens.Caption
+            )
         }
     }
 }
