@@ -59,6 +59,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.steady.focus.core.data.AppLockMode
+import com.steady.focus.core.data.DopamineRules
 import com.steady.focus.core.data.SoundBucket
 import com.steady.focus.core.data.SoundClip
 import com.steady.focus.core.data.WhitelistedChannel
@@ -218,6 +219,80 @@ fun VaultScreen(
                     text = "Manage",
                     style = SteadyTypeTokens.Caption.copy(color = SteadyColors.AccentMint)
                 )
+            }
+        }
+
+        // Dopamine Economy Toggle + Read-Only Today Ledger (no cheat reset button)
+        item {
+            val wallet = state.dopamineWallet
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SteadyColors.SurfaceElevated)
+                    .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Dopamine Economy (1 pt = 2m • 1h max)",
+                            style = SteadyTypeTokens.RowTitle
+                        )
+                        Text(
+                            text = "Earn scroll minutes on blocked apps via Study Tube 5-FAQ quizzes.",
+                            style = SteadyTypeTokens.Caption
+                        )
+                    }
+                    Switch(
+                        checked = state.dopamineWalletEnabled,
+                        onCheckedChange = viewModel::setDopamineWalletEnabled,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = SteadyColors.BgPrimary,
+                            checkedTrackColor = SteadyColors.AccentMint
+                        )
+                    )
+                }
+
+                if (state.dopamineWalletEnabled) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SteadyColors.BgPrimary)
+                            .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(text = "EARNED", style = SteadyTypeTokens.Caption)
+                            Text(
+                                text = "${wallet.pointsEarnedToday}/${DopamineRules.MAX_DAILY_POINTS} pts",
+                                style = SteadyTypeTokens.MetricMono.copy(color = SteadyColors.AccentMint)
+                            )
+                        }
+                        Column {
+                            Text(text = "USED", style = SteadyTypeTokens.Caption)
+                            Text(
+                                text = "${wallet.usedMinutesToday}/60m",
+                                style = SteadyTypeTokens.MetricMono
+                            )
+                        }
+                        Column {
+                            Text(text = "REMAINING", style = SteadyTypeTokens.Caption)
+                            Text(
+                                text = "${wallet.remainingMinutes}m",
+                                style = SteadyTypeTokens.MetricMono.copy(color = SteadyColors.AccentMint)
+                            )
+                        }
+                    }
+                }
             }
         }
 

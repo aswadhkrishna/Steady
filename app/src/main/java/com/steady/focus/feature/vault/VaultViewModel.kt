@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.steady.focus.core.audio.MemeSoundManager
 import com.steady.focus.core.data.AppLockMode
+import com.steady.focus.core.data.DopamineWallet
 import com.steady.focus.core.data.SoundBucket
 import com.steady.focus.core.data.SoundClip
 import com.steady.focus.core.data.SteadyPreferences
@@ -54,7 +55,9 @@ data class VaultUiState(
     val breakGateEnabled: Boolean = true,
     val isTestingAiKey: Boolean = false,
     val aiKeyStatusText: String? = null,
-    val aiKeyStatusSuccess: Boolean = false
+    val aiKeyStatusSuccess: Boolean = false,
+    val dopamineWalletEnabled: Boolean = true,
+    val dopamineWallet: DopamineWallet = DopamineWallet()
 )
 
 class VaultViewModel(application: Application) : AndroidViewModel(application) {
@@ -86,7 +89,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         soundClips = state.soundClips,
                         whitelistedChannels = state.whitelistedChannels,
                         whitelistedPlaylists = state.whitelistedPlaylists,
-                        breakGateEnabled = state.breakGateEnabled
+                        breakGateEnabled = state.breakGateEnabled,
+                        dopamineWalletEnabled = state.dopamineWalletEnabled,
+                        dopamineWallet = state.dopamineWallet
                     )
                     if (!aiFieldsHydrated) {
                         aiFieldsHydrated = true
@@ -167,6 +172,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun setUnlockGraceMinutes(minutes: Int) {
         viewModelScope.launch {
             preferences.setUnlockGraceMinutes(minutes)
+        }
+    }
+
+    fun setDopamineWalletEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setDopamineWalletEnabled(enabled)
         }
     }
 

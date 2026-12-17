@@ -66,16 +66,24 @@ import androidx.compose.ui.unit.dp
 import com.steady.focus.MainActivity
 import com.steady.focus.core.audio.MemeSoundManager
 import com.steady.focus.core.data.AppLockMode
+import com.steady.focus.core.data.DopamineRules
 import com.steady.focus.core.data.MalayalamRoasts
 import com.steady.focus.core.data.SoundBucket
 import com.steady.focus.core.data.SteadyPreferences
 import com.steady.focus.core.data.SteadyState
 import com.steady.focus.core.design.SteadyColors
+import com.steady.focus.core.design.SteadyDestination
 import com.steady.focus.core.design.SteadyTheme
 import com.steady.focus.core.design.SteadyTypeTokens
 import com.steady.focus.feature.tutor.data.ByokLlmClient
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+
+enum class RoastGateReason {
+    NORMAL,
+    NO_POINTS,
+    DAILY_LIMIT_REACHED
+}
 
 private enum class PasswordGateStage {
     LOADING,
@@ -113,6 +121,7 @@ class RoastActivity : ComponentActivity() {
         val blockedPackage = intent.getStringExtra(EXTRA_BLOCKED_PACKAGE).orEmpty()
         val remainingMillis = intent.getLongExtra(EXTRA_REMAINING_MILLIS, 0L)
         val extraModeName = intent.getStringExtra(EXTRA_LOCK_MODE)
+        val extraGateReasonName = intent.getStringExtra(EXTRA_GATE_REASON)
         val appLabel = resolveAppLabel(blockedPackage)
 
         setContent {
@@ -122,6 +131,7 @@ class RoastActivity : ComponentActivity() {
 
                 var steadyState by remember { mutableStateOf<SteadyState?>(null) }
                 var effectiveLockMode by remember { mutableStateOf(AppLockMode.QUIZ_PASSWORD) }
+                var gateReason by remember { mutableStateOf(RoastGateReason.NORMAL) }
                 var playedBucket by remember { mutableStateOf<SoundBucket?>(null) }
 
                 // Hard Block roast state
@@ -175,7 +185,31 @@ class RoastActivity : ComponentActivity() {
                     }
                     effectiveLockMode = resolvedMode
 
-                    if (resolvedMode == AppLockMode.HARD_BLOCK) {
+                    val resolvedReason = if (resolvedMode == AppLockMode.HARD_BLOCK) {
+                        RoastGateReason.NORMAL
+                    } else {
+                        val fromIntent = RoastGateReason.entries.firstOrNull { it.name == extraGateReasonName }
+                        when {
+                            fromIntent != null -> fromIntent
+                            state.dopamineWalletEnabled -> {
+                                val wallet = state.dopamineWallet.normalizedForToday()
+                                when {
+                                    wallet.usedScrollSecondsToday >= DopamineRules.MAX_DAILY_SCROLL_SECONDS ->
+                                        RoastGateReason.DAILY_LIMIT_REACHED
+                                    wallet.remainingScrollSeconds <= 0 ->
+                                        RoastGateReason.NO_POINTS
+                                    else -> RoastGateReason.NORMAL
+                                }
+                            }
+                            else -> RoastGateReason.NORMAL
+                        }
+                    }
+                    gateReason = resolvedReason
+
+                    if (resolvedMode == AppLockMode.HARD_BLOCK ||
+                        resolvedReason == RoastGateReason.NO_POINTS ||
+                        resolvedReason == RoastGateReason.DAILY_LIMIT_REACHED
+                    ) {
                         playedBucket = soundManager.playRoastSound(state.soundClips)
                     } else {
                         loadNextQuestion(state, emptySet())
@@ -203,6 +237,19 @@ class RoastActivity : ComponentActivity() {
                         remainingMinutes = if (remainingMillis > 0L) (remainingMillis / 60_000L).coerceAtLeast(1L) else 0L,
                         playedBucket = playedBucket,
                         headphonesOn = headphonesOn,
+                        onBackToFocus = ::returnToFocus,
+                        onGoHome = ::goHome
+                    )
+                } else if (gateReason == RoastGateReason.NO_POINTS || gateReason == RoastGateReason.DAILY_LIMIT_REACHED) {
+                    WalletGateOverlayScreen(
+                        blockedAppName = appLabel,
+                        gateReason = gateReason,
+                        roastText = hardRoastText,
+                        pointsEarnedToday = state.dopamineWallet.pointsEarnedToday,
+                        usedMinutesToday = state.dopamineWallet.usedMinutesToday,
+                        playedBucket = playedBucket,
+                        headphonesOn = headphonesOn,
+                        onOpenStudyTube = ::openStudyTab,
                         onBackToFocus = ::returnToFocus,
                         onGoHome = ::goHome
                     )
@@ -289,6 +336,16 @@ class RoastActivity : ComponentActivity() {
         }.getOrDefault(packageName)
     }
 
+    private fun openStudyTab() {
+        soundManager.stop()
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_TAB, SteadyDestination.Study.route)
+        }
+        startActivity(intent)
+        finish()
+    }
+
     private fun returnToFocus() {
         soundManager.stop()
         val intent = Intent(this, MainActivity::class.java).apply {
@@ -317,6 +374,7 @@ class RoastActivity : ComponentActivity() {
         const val EXTRA_BLOCKED_PACKAGE = "extra_blocked_package"
         const val EXTRA_REMAINING_MILLIS = "extra_remaining_millis"
         const val EXTRA_LOCK_MODE = "extra_lock_mode"
+        const val EXTRA_GATE_REASON = "extra_gate_reason"
         private const val IMPOSITION_TARGET = 10
     }
 }
@@ -733,5 +791,142 @@ private fun AudioRoutePill(
             text = label,
             style = SteadyTypeTokens.Caption
         )
+    }
+}
+
+@Composable
+private fun WalletGateOverlayScreen(
+    blockedAppName: String,
+    gateReason: RoastGateReason,
+    roastText: String,
+    pointsEarnedToday: Int,
+    usedMinutesToday: Int,
+    playedBucket: SoundBucket?,
+    headphonesOn: Boolean,
+    onOpenStudyTube: () -> Unit,
+    onBackToFocus: () -> Unit,
+    onGoHome: () -> Unit
+) {
+    val isDailyLimit = gateReason == RoastGateReason.DAILY_LIMIT_REACHED
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SteadyColors.BgPrimary)
+            .systemBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 32.dp)
+    ) {
+        Column(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(SteadyColors.SemanticRoastRed.copy(alpha = 0.14f))
+                    .border(1.dp, SteadyColors.SemanticRoastRed.copy(alpha = 0.45f), RoundedCornerShape(20.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Block,
+                    contentDescription = null,
+                    tint = SteadyColors.SemanticRoastRed,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+
+            Text(
+                text = if (isDailyLimit) "DAILY 1H LIMIT REACHED" else "0M SCROLL TIME LEFT",
+                style = SteadyTypeTokens.SectionHeader.copy(color = SteadyColors.SemanticRoastRed)
+            )
+
+            Text(
+                text = "$blockedAppName is Locked",
+                style = SteadyTypeTokens.ScreenTitle,
+                textAlign = TextAlign.Center
+            )
+
+            Text(
+                text = if (isDailyLimit) {
+                    "You used all $usedMinutesToday/60 minutes of scroll time today. Cannot unlock until tomorrow."
+                } else {
+                    "Your Dopamine Wallet is empty ($pointsEarnedToday/30 pts earned today). Watch a lecture & pass the 5-FAQ quiz in Study Tube to earn 2m per point."
+                },
+                style = SteadyTypeTokens.Body.copy(color = SteadyColors.TextMuted),
+                textAlign = TextAlign.Center
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SteadyColors.SurfaceElevated)
+                    .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+                    .padding(16.dp)
+            ) {
+                Text(
+                    text = roastText,
+                    style = SteadyTypeTokens.Body,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (playedBucket != null) {
+                AudioRoutePill(playedBucket = playedBucket, headphonesOn = headphonesOn)
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            if (!isDailyLimit) {
+                Button(
+                    onClick = onOpenStudyTube,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SteadyColors.AccentMint,
+                        contentColor = SteadyColors.BgPrimary
+                    )
+                ) {
+                    Text(
+                        text = "Open Study Tube to Earn",
+                        style = SteadyTypeTokens.RowTitle.copy(color = SteadyColors.BgPrimary)
+                    )
+                }
+            } else {
+                Button(
+                    onClick = onBackToFocus,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SteadyColors.AccentMint,
+                        contentColor = SteadyColors.BgPrimary
+                    )
+                ) {
+                    Text(
+                        text = "Back to Steady",
+                        style = SteadyTypeTokens.RowTitle.copy(color = SteadyColors.BgPrimary)
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = onGoHome,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text(
+                    text = "Exit to Home",
+                    style = SteadyTypeTokens.Body.copy(color = SteadyColors.TextMuted)
+                )
+            }
+        }
     }
 }

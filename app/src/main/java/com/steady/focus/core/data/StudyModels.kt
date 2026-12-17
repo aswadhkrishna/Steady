@@ -47,5 +47,7 @@ data class ResolvedStreams(
     val durationSeconds: Long,
     val videoOptions: List<VideoStreamOption>,
     val bestAudioUrl: String?,
-    val fallbackMuxedUrl: String?
+    val fallbackMuxedUrl: String?,
+    val description: String = "",
+    val transcriptText: String = ""
 )

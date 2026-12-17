@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.steady.focus.core.data.DopamineRules
 import com.steady.focus.core.data.StudyVideoItem
 import com.steady.focus.core.design.SteadyColors
 import com.steady.focus.core.design.SteadyTypeTokens
@@ -131,6 +132,22 @@ fun StudyScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (state.dopamineWalletEnabled) {
+                        val wallet = state.dopamineWallet
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(SteadyColors.SurfaceElevated)
+                                .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "${wallet.pointsEarnedToday}/${DopamineRules.MAX_DAILY_POINTS} pts • ${wallet.remainingMinutes}m",
+                                style = SteadyTypeTokens.MetricMono.copy(color = SteadyColors.AccentMint)
+                            )
+                        }
+                    }
+
                     IconButton(onClick = { viewModel.refreshFeed() }) {
                         Icon(
                             imageVector = Icons.Outlined.Refresh,

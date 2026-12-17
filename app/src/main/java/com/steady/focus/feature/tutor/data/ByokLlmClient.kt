@@ -164,7 +164,74 @@ object ByokLlmClient {
                 temperature = 0.3
             )
 
-            parseQuizPayload(raw, cleanTopic)
+            parseQuizPayload(raw, cleanTopic, maxQuestions = 3)
+        }
+    }
+
+    suspend fun generateLectureFaqQuiz(
+        provider: AiProvider,
+        apiKey: String,
+        model: String,
+        videoTitle: String,
+        channelName: String,
+        description: String,
+        transcriptText: String,
+        studyTopic: String
+    ): Result<QuizPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmedKey = apiKey.trim()
+            require(trimmedKey.isNotEmpty()) { "Configure your ${provider.displayName} API key in Vault first." }
+            val cleanTitle = videoTitle.trim().ifBlank { studyTopic.trim().ifBlank { "Study Lecture" } }
+            val resolvedModel = model.trim().ifEmpty { provider.defaultModel }
+
+            val contextBuilder = StringBuilder()
+            contextBuilder.appendLine("Lecture Title: $cleanTitle")
+            if (channelName.isNotBlank()) contextBuilder.appendLine("Channel: ${channelName.trim()}")
+            if (studyTopic.isNotBlank()) contextBuilder.appendLine("Student's Study Topic: ${studyTopic.trim()}")
+            if (description.isNotBlank()) contextBuilder.appendLine("Description: ${description.trim().take(800)}")
+            if (transcriptText.isNotBlank()) contextBuilder.appendLine("Captions/Transcript Excerpt:\n${transcriptText.trim().take(3500)}")
+
+            val systemPrompt = """
+                You generate strict JSON 5-question lecture comprehension FAQs for students.
+                Return ONLY a valid JSON object matching this exact schema:
+                {
+                  "topic": "string",
+                  "questions": [
+                    {
+                      "question": "string",
+                      "options": ["option A", "option B", "option C", "option D"],
+                      "correctIndex": 0,
+                      "explanation": "1-2 sentence explanation of the right answer",
+                      "roastLine": "A short, witty Malayalam/Manglish roast line (in Latin script) teasing the student if they get this wrong"
+                    }
+                  ]
+                }
+                Rules:
+                - Generate exactly 5 crisp, lecture-specific conceptual MCQs based on the provided lecture title, description, and captions/transcript.
+                - Each question MUST have 4 distinct options.
+                - correctIndex MUST be 0, 1, 2, or 3.
+                - roastLine MUST be funny Manglish (e.g., "Video kandittum ee basic question thettiyaalo?", "Sleep modeil aayirunno lecture kelkkumbo?").
+                - Do NOT include markdown fences or extra text outside the JSON object.
+            """.trimIndent()
+
+            val raw = executeCompletion(
+                provider = provider,
+                apiKey = trimmedKey,
+                model = resolvedModel,
+                systemPrompt = systemPrompt,
+                messages = listOf(
+                    ChatMessage(
+                        id = "lecture_faq_req",
+                        role = ChatRole.USER,
+                        content = "Generate 5 lecture FAQ MCQs from this lecture context:\n\n$contextBuilder",
+                        timestampMillis = System.currentTimeMillis()
+                    )
+                ),
+                jsonMode = true,
+                temperature = 0.3
+            )
+
+            parseQuizPayload(raw, cleanTitle, maxQuestions = 5)
         }
     }
 
@@ -244,12 +311,16 @@ object ByokLlmClient {
         )
     }
 
-    private fun parseQuizPayload(raw: String, fallbackTopic: String): QuizPayload {
+    private fun parseQuizPayload(
+        raw: String,
+        fallbackTopic: String,
+        maxQuestions: Int = 3
+    ): QuizPayload {
         val cleaned = extractJsonObject(raw)
         val parsed = json.decodeFromString<QuizPayload>(cleaned)
         require(parsed.questions.isNotEmpty()) { "Quiz returned no questions. Please retry." }
 
-        val normalized = parsed.questions.take(3).map { q ->
+        val normalized = parsed.questions.take(maxQuestions).map { q ->
             val safeOptions = q.options.map { it.trim() }.filter { it.isNotEmpty() }
                 .ifEmpty { listOf("Option A", "Option B", "Option C", "Option D") }
             val safeCorrect = q.correctIndex.coerceIn(0, safeOptions.lastIndex)

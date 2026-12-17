@@ -3,6 +3,7 @@ package com.steady.focus.feature.focus
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.steady.focus.core.data.DopamineWallet
 import com.steady.focus.core.data.SteadyPreferences
 import com.steady.focus.feature.blocker.AppMonitorService
 import com.steady.focus.feature.blocker.PermissionStatus
@@ -24,7 +25,9 @@ data class FocusUiState(
     val strictModeEnabled: Boolean = false,
     val currentStudyTopic: String = "",
     val permissions: PermissionStatus = PermissionStatus(),
-    val showStrictConfirmDialog: Boolean = false
+    val showStrictConfirmDialog: Boolean = false,
+    val dopamineWalletEnabled: Boolean = true,
+    val dopamineWallet: DopamineWallet = DopamineWallet()
 )
 
 class FocusViewModel(application: Application) : AndroidViewModel(application) {
@@ -64,7 +67,9 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                         remainingSeconds = remaining,
                         blockedAppCount = state.blockedPackages.size,
                         strictModeEnabled = state.strictModeEnabled,
-                        currentStudyTopic = state.currentStudyTopic
+                        currentStudyTopic = state.currentStudyTopic,
+                        dopamineWalletEnabled = state.dopamineWalletEnabled,
+                        dopamineWallet = state.dopamineWallet
                     )
                 }
             }

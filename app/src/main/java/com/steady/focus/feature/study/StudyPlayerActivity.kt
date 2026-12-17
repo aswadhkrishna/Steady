@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.OptIn
@@ -32,23 +33,29 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Replay10
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +76,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
+import com.steady.focus.core.data.DopamineRules
+import com.steady.focus.core.data.DopamineWallet
 import com.steady.focus.core.data.ResolvedStreams
 import com.steady.focus.core.data.SteadyPreferences
 import com.steady.focus.core.data.VideoStreamOption
@@ -134,10 +143,14 @@ private fun StudyPlayerScreen(
     val preferences = remember { SteadyPreferences(context.applicationContext) }
     var sessionEndMillis by remember { mutableLongStateOf(0L) }
     var sessionRemainingSec by remember { mutableLongStateOf(0L) }
+    var wallet by remember { mutableStateOf(DopamineWallet()) }
+    var studyTopic by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         preferences.stateFlow.collect { state ->
             sessionEndMillis = state.sessionEndTimeMillis
+            wallet = state.dopamineWallet
+            studyTopic = state.currentStudyTopic
         }
     }
 
@@ -163,6 +176,42 @@ private fun StudyPlayerScreen(
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var showControls by remember { mutableStateOf(true) }
+    var watchedSeconds by remember { mutableIntStateOf(0) }
+    var showClaimDialog by remember { mutableStateOf(false) }
+    var hasTriggeredAutoQuiz by remember { mutableStateOf(false) }
+
+    val activeVideoId = remember(videoUrl, resolvedStreams) {
+        resolvedStreams?.videoId?.takeIf { it.isNotBlank() } ?: extractVideoIdFromUrl(videoUrl)
+    }
+    val alreadyQuizzedToday = activeVideoId.isNotBlank() && activeVideoId in wallet.quizzedVideoIdsToday
+
+    fun launchLectureFaq() {
+        exoPlayer.pause()
+        val streams = resolvedStreams
+        val faqIntent = LectureFaqActivity.createIntent(
+            context = context,
+            videoId = activeVideoId,
+            videoTitle = streams?.title ?: initialTitle,
+            channelName = streams?.channelName.orEmpty().ifBlank { initialChannel },
+            description = streams?.description.orEmpty(),
+            transcript = streams?.transcriptText.orEmpty(),
+            studyTopic = studyTopic
+        )
+        context.startActivity(faqIntent)
+    }
+
+    fun handleBackAction() {
+        if (watchedSeconds >= 20 && !alreadyQuizzedToday && !hasTriggeredAutoQuiz) {
+            exoPlayer.pause()
+            showClaimDialog = true
+        } else {
+            onBack()
+        }
+    }
+
+    BackHandler(enabled = watchedSeconds >= 20 && !alreadyQuizzedToday && !hasTriggeredAutoQuiz) {
+        handleBackAction()
+    }
 
     val okHttpDataSourceFactory = remember {
         OkHttpDataSource.Factory(OkHttpDownloader.defaultClient())
@@ -179,11 +228,27 @@ private fun StudyPlayerScreen(
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED && !alreadyQuizzedToday && !hasTriggeredAutoQuiz) {
+                    hasTriggeredAutoQuiz = true
+                    launchLectureFaq()
+                }
+            }
         }
         exoPlayer.addListener(listener)
         onDispose {
             exoPlayer.removeListener(listener)
             exoPlayer.release()
+        }
+    }
+
+    LaunchedEffect(isPlaying) {
+        while (isActive && isPlaying) {
+            delay(1000L)
+            if (exoPlayer.isPlaying) {
+                watchedSeconds += 1
+            }
         }
     }
 
@@ -324,7 +389,7 @@ private fun StudyPlayerScreen(
                         .background(SteadyColors.BgPrimary.copy(alpha = 0.48f))
                 ) {
                     IconButton(
-                        onClick = onBack,
+                        onClick = { handleBackAction() },
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(8.dp)
@@ -462,6 +527,56 @@ private fun StudyPlayerScreen(
                     )
                 }
 
+                // Finish & Earn (5 FAQ) Pill Button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (alreadyQuizzedToday) SteadyColors.SurfaceElevated
+                                else SteadyColors.AccentMint
+                            )
+                            .border(
+                                1.dp,
+                                if (alreadyQuizzedToday) SteadyColors.BorderHairline else SteadyColors.AccentMint,
+                                RoundedCornerShape(999.dp)
+                            )
+                            .clickable(enabled = !alreadyQuizzedToday) {
+                                hasTriggeredAutoQuiz = true
+                                launchLectureFaq()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Bolt,
+                            contentDescription = null,
+                            tint = if (alreadyQuizzedToday) SteadyColors.TextMuted else SteadyColors.BgPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = when {
+                                alreadyQuizzedToday -> "Already Quizzed Today"
+                                wallet.pointsEarnedToday >= DopamineRules.MAX_DAILY_POINTS -> "Finish & Earn (30/30 Maxed)"
+                                else -> "Finish & Earn (5 FAQ)"
+                            },
+                            style = SteadyTypeTokens.Caption.copy(
+                                color = if (alreadyQuizzedToday) SteadyColors.TextMuted else SteadyColors.BgPrimary
+                            )
+                        )
+                    }
+
+                    Text(
+                        text = "${wallet.pointsEarnedToday}/${DopamineRules.MAX_DAILY_POINTS} pts • ${watchedSeconds}s",
+                        style = SteadyTypeTokens.MetricMono.copy(color = SteadyColors.TextMuted)
+                    )
+                }
+
                 // Speed chips
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(text = "PLAYBACK SPEED", style = SteadyTypeTokens.SectionHeader)
@@ -530,6 +645,57 @@ private fun StudyPlayerScreen(
             }
         }
     }
+
+    if (showClaimDialog) {
+        AlertDialog(
+            onDismissRequest = { showClaimDialog = false },
+            containerColor = SteadyColors.SurfaceElevated,
+            title = {
+                Text(
+                    text = "Claim Scroll Minutes?",
+                    style = SteadyTypeTokens.ScreenTitle
+                )
+            },
+            text = {
+                Text(
+                    text = "You watched ${watchedSeconds}s of this lecture. Answer 5 quick FAQs to earn up to +5 pts (+10m) for your Dopamine Wallet.",
+                    style = SteadyTypeTokens.Body.copy(color = SteadyColors.TextMuted)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClaimDialog = false
+                        hasTriggeredAutoQuiz = true
+                        launchLectureFaq()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SteadyColors.AccentMint,
+                        contentColor = SteadyColors.BgPrimary
+                    )
+                ) {
+                    Text("Take 5-FAQ Quiz")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showClaimDialog = false
+                        onBack()
+                    }
+                ) {
+                    Text("Exit Without Points", color = SteadyColors.TextMuted)
+                }
+            }
+        )
+    }
+}
+
+private fun extractVideoIdFromUrl(url: String): String {
+    return runCatching {
+        val uri = android.net.Uri.parse(url)
+        uri.getQueryParameter("v") ?: uri.lastPathSegment.orEmpty()
+    }.getOrDefault("")
 }
 
 private fun formatTime(millis: Long): String {

@@ -54,6 +54,11 @@
             android:theme="@style/Theme.Steady" />
 
         <activity
+            android:name=".feature.study.LectureFaqActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Steady" />
+
+        <activity
             android:name=".feature.tutor.ui.BreakGateQuizActivity"
             android:exported="false"
             android:launchMode="singleTask"

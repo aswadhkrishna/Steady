@@ -16,9 +16,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.steady.focus.MainActivity
 import com.steady.focus.core.data.AppLockMode
+import com.steady.focus.core.data.DopamineRules
 import com.steady.focus.core.data.SteadyPreferences
 import com.steady.focus.core.data.SteadyState
 import com.steady.focus.feature.tutor.ui.BreakGateQuizActivity
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +44,8 @@ class AppMonitorService : Service() {
     private var currentForegroundPackage: String? = null
     private var lastRoastPackage: String? = null
     private var lastRoastTimeMillis = 0L
+    private var lastDrainTickMillis = 0L
+    private var lastNotifContent = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -117,27 +121,71 @@ class AppMonitorService : Service() {
                             state.appLockMode
                         }
 
-                        val isUnlocked = effectiveMode == AppLockMode.QUIZ_PASSWORD &&
-                            state.isTemporarilyUnlocked(fgPkg, now)
-
-                        if (isUnlocked) {
-                            lastRoastPackage = null
-                        } else {
-                            val shouldTrigger = fgPkg != lastRoastPackage ||
-                                (now - lastRoastTimeMillis) > ROAST_COOLDOWN_MS
-                            if (shouldTrigger) {
-                                lastRoastPackage = fgPkg
-                                lastRoastTimeMillis = now
-                                val remaining = if (state.isSessionActive) {
-                                    (state.sessionEndTimeMillis - now).coerceAtLeast(0L)
-                                } else {
-                                    0L
+                        if (effectiveMode == AppLockMode.HARD_BLOCK) {
+                            lastDrainTickMillis = 0L
+                            triggerRoastIfReady(fgPkg, state, now, effectiveMode, RoastGateReason.NORMAL)
+                        } else if (state.dopamineWalletEnabled) {
+                            val wallet = state.dopamineWallet.normalizedForToday()
+                            when {
+                                wallet.usedScrollSecondsToday >= DopamineRules.MAX_DAILY_SCROLL_SECONDS -> {
+                                    lastDrainTickMillis = 0L
+                                    preferences.revokeTemporaryUnlock(fgPkg)
+                                    triggerRoastIfReady(fgPkg, state, now, effectiveMode, RoastGateReason.DAILY_LIMIT_REACHED)
                                 }
-                                launchRoastOverlay(fgPkg, remaining, effectiveMode)
+                                wallet.remainingScrollSeconds <= 0 -> {
+                                    lastDrainTickMillis = 0L
+                                    preferences.revokeTemporaryUnlock(fgPkg)
+                                    triggerRoastIfReady(fgPkg, state, now, effectiveMode, RoastGateReason.NO_POINTS)
+                                }
+                                state.isTemporarilyUnlocked(fgPkg, now) -> {
+                                    lastRoastPackage = null
+                                    if (lastDrainTickMillis == 0L) {
+                                        lastDrainTickMillis = now
+                                    }
+                                    val elapsedSec = ((now - lastDrainTickMillis) / 1000L).toInt()
+                                    if (elapsedSec >= 1) {
+                                        val toConsume = elapsedSec.coerceAtMost(5)
+                                        lastDrainTickMillis += elapsedSec * 1000L
+                                        val updatedWallet = preferences.consumeScrollSeconds(toConsume)
+                                        val leftMmSs = formatMmSs(updatedWallet.remainingScrollSeconds)
+                                        updateNotificationText(
+                                            "Scroll Left: $leftMmSs • Today: ${updatedWallet.usedMinutesToday}/60m"
+                                        )
+                                        if (updatedWallet.remainingScrollSeconds <= 0 ||
+                                            updatedWallet.usedScrollSecondsToday >= DopamineRules.MAX_DAILY_SCROLL_SECONDS
+                                        ) {
+                                            lastDrainTickMillis = 0L
+                                            preferences.revokeTemporaryUnlock(fgPkg)
+                                            val reason = if (updatedWallet.isDailyCapReached) {
+                                                RoastGateReason.DAILY_LIMIT_REACHED
+                                            } else {
+                                                RoastGateReason.NO_POINTS
+                                            }
+                                            lastRoastPackage = fgPkg
+                                            lastRoastTimeMillis = now
+                                            launchRoastOverlay(fgPkg, 0L, effectiveMode, reason)
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    lastDrainTickMillis = 0L
+                                    triggerRoastIfReady(fgPkg, state, now, effectiveMode, RoastGateReason.NORMAL)
+                                }
+                            }
+                        } else {
+                            lastDrainTickMillis = 0L
+                            val isUnlocked = effectiveMode == AppLockMode.QUIZ_PASSWORD &&
+                                state.isTemporarilyUnlocked(fgPkg, now)
+                            if (isUnlocked) {
+                                lastRoastPackage = null
+                            } else {
+                                triggerRoastIfReady(fgPkg, state, now, effectiveMode, RoastGateReason.NORMAL)
                             }
                         }
                     } else if (fgPkg != null && fgPkg !in state.blockedPackages) {
                         lastRoastPackage = null
+                        lastDrainTickMillis = 0L
+                        updateNotificationText("Distracting apps are locked during your session.")
                     }
                 }
 
@@ -170,10 +218,32 @@ class AppMonitorService : Service() {
         return latestPkg
     }
 
+    private fun triggerRoastIfReady(
+        fgPkg: String,
+        state: SteadyState,
+        now: Long,
+        effectiveMode: AppLockMode,
+        gateReason: RoastGateReason
+    ) {
+        val shouldTrigger = fgPkg != lastRoastPackage ||
+            (now - lastRoastTimeMillis) > ROAST_COOLDOWN_MS
+        if (shouldTrigger) {
+            lastRoastPackage = fgPkg
+            lastRoastTimeMillis = now
+            val remaining = if (state.isSessionActive) {
+                (state.sessionEndTimeMillis - now).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            launchRoastOverlay(fgPkg, remaining, effectiveMode, gateReason)
+        }
+    }
+
     private fun launchRoastOverlay(
         blockedPkg: String,
         remainingMillis: Long,
-        lockMode: AppLockMode
+        lockMode: AppLockMode,
+        gateReason: RoastGateReason = RoastGateReason.NORMAL
     ) {
         val intent = Intent(this, RoastActivity::class.java).apply {
             addFlags(
@@ -184,8 +254,23 @@ class AppMonitorService : Service() {
             putExtra(RoastActivity.EXTRA_BLOCKED_PACKAGE, blockedPkg)
             putExtra(RoastActivity.EXTRA_REMAINING_MILLIS, remainingMillis.coerceAtLeast(0L))
             putExtra(RoastActivity.EXTRA_LOCK_MODE, lockMode.name)
+            putExtra(RoastActivity.EXTRA_GATE_REASON, gateReason.name)
         }
         startActivity(intent)
+    }
+
+    private fun updateNotificationText(contentText: String) {
+        if (contentText == lastNotifContent) return
+        lastNotifContent = contentText
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.notify(NOTIFICATION_ID, buildNotification(contentText))
+    }
+
+    private fun formatMmSs(totalSeconds: Int): String {
+        val safe = totalSeconds.coerceAtLeast(0)
+        val mins = safe / 60
+        val secs = safe % 60
+        return String.format(Locale.US, "%02d:%02d", mins, secs)
     }
 
     private fun createNotificationChannel() {
@@ -201,7 +286,9 @@ class AppMonitorService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(
+        contentText: String = "Distracting apps are locked during your session."
+    ): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -215,7 +302,7 @@ class AppMonitorService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
             .setContentTitle("Steady Focus Active")
-            .setContentText("Distracting apps are locked during your session.")
+            .setContentText(contentText)
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(pendingIntent)

@@ -3,6 +3,7 @@ package com.steady.focus.feature.study
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.steady.focus.core.data.DopamineWallet
 import com.steady.focus.core.data.SteadyPreferences
 import com.steady.focus.core.data.StudyVideoItem
 import com.steady.focus.core.data.WhitelistedChannel
@@ -26,7 +27,9 @@ data class StudyUiState(
     val isResolvingSource: Boolean = false,
     val statusMessage: String? = null,
     val isSessionActive: Boolean = false,
-    val remainingSeconds: Long = 0L
+    val remainingSeconds: Long = 0L,
+    val dopamineWalletEnabled: Boolean = true,
+    val dopamineWallet: DopamineWallet = DopamineWallet()
 )
 
 class StudyViewModel(application: Application) : AndroidViewModel(application) {
@@ -55,7 +58,9 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
                         channels = state.whitelistedChannels,
                         playlists = state.whitelistedPlaylists,
                         isSessionActive = active,
-                        remainingSeconds = remaining
+                        remainingSeconds = remaining,
+                        dopamineWalletEnabled = state.dopamineWalletEnabled,
+                        dopamineWallet = state.dopamineWallet
                     )
                 }
 

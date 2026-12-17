@@ -102,7 +102,8 @@ private fun SteadyRoot(
         ) {
             composable(SteadyDestination.Focus.route) {
                 FocusScreen(
-                    onOpenVault = { navigateTo(SteadyDestination.Vault) }
+                    onOpenVault = { navigateTo(SteadyDestination.Vault) },
+                    onOpenStudy = { navigateTo(SteadyDestination.Study) }
                 )
             }
             composable(SteadyDestination.Study.route) {

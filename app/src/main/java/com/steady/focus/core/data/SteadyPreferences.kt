@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.time.LocalDate
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "steady_prefs")
 
@@ -31,6 +32,34 @@ enum class SoundBucket {
 enum class AppLockMode {
     QUIZ_PASSWORD,
     HARD_BLOCK
+}
+
+object DopamineRules {
+    const val SECONDS_PER_POINT = 120          // 1 point = 2 minutes
+    const val MAX_DAILY_POINTS = 30            // 30 points max/day
+    const val MAX_DAILY_SCROLL_SECONDS = 3600  // 60 minutes (1 hour) hard cap/day
+}
+
+@Serializable
+data class DopamineWallet(
+    val dateKey: String = "",
+    val pointsEarnedToday: Int = 0,
+    val remainingScrollSeconds: Int = 0,
+    val usedScrollSecondsToday: Int = 0,
+    val quizzedVideoIdsToday: List<String> = emptyList()
+) {
+    fun normalizedForToday(today: String = LocalDate.now().toString()): DopamineWallet {
+        return if (dateKey == today) this else DopamineWallet(dateKey = today)
+    }
+
+    val remainingMinutes: Int
+        get() = remainingScrollSeconds / 60
+
+    val usedMinutesToday: Int
+        get() = usedScrollSecondsToday / 60
+
+    val isDailyCapReached: Boolean
+        get() = usedScrollSecondsToday >= DopamineRules.MAX_DAILY_SCROLL_SECONDS
 }
 
 @Serializable
@@ -59,7 +88,9 @@ data class SteadyState(
     val appLockMode: AppLockMode = AppLockMode.QUIZ_PASSWORD,
     val alwaysGuardApps: Boolean = false,
     val unlockGraceMinutes: Int = 10,
-    val temporaryUnlocks: Map<String, Long> = emptyMap()
+    val temporaryUnlocks: Map<String, Long> = emptyMap(),
+    val dopamineWalletEnabled: Boolean = true,
+    val dopamineWallet: DopamineWallet = DopamineWallet(dateKey = LocalDate.now().toString())
 ) {
     val isSessionActive: Boolean
         get() = sessionEndTimeMillis > System.currentTimeMillis()
@@ -97,6 +128,8 @@ class SteadyPreferences(private val context: Context) {
         val ALWAYS_GUARD_APPS = booleanPreferencesKey("always_guard_apps")
         val UNLOCK_GRACE_MINUTES = intPreferencesKey("unlock_grace_minutes")
         val TEMPORARY_UNLOCKS_JSON = stringPreferencesKey("temporary_unlocks_json")
+        val DOPAMINE_WALLET_ENABLED = booleanPreferencesKey("dopamine_wallet_enabled")
+        val DOPAMINE_WALLET_JSON = stringPreferencesKey("dopamine_wallet_json")
     }
 
     val stateFlow: Flow<SteadyState> = context.dataStore.data.map { prefs ->
@@ -110,6 +143,8 @@ class SteadyPreferences(private val context: Context) {
         val lockModeName = prefs[Keys.APP_LOCK_MODE]
         val lockMode = AppLockMode.entries.firstOrNull { it.name == lockModeName } ?: AppLockMode.QUIZ_PASSWORD
         val unlocks = decodeMap(prefs[Keys.TEMPORARY_UNLOCKS_JSON])
+        val today = LocalDate.now().toString()
+        val wallet = decodeWallet(prefs[Keys.DOPAMINE_WALLET_JSON], today)
 
         SteadyState(
             blockedPackages = prefs[Keys.BLOCKED_PACKAGES] ?: emptySet(),
@@ -128,7 +163,9 @@ class SteadyPreferences(private val context: Context) {
             appLockMode = lockMode,
             alwaysGuardApps = prefs[Keys.ALWAYS_GUARD_APPS] ?: false,
             unlockGraceMinutes = (prefs[Keys.UNLOCK_GRACE_MINUTES] ?: 10).coerceIn(1, 60),
-            temporaryUnlocks = unlocks
+            temporaryUnlocks = unlocks,
+            dopamineWalletEnabled = prefs[Keys.DOPAMINE_WALLET_ENABLED] ?: true,
+            dopamineWallet = wallet
         )
     }
 
@@ -299,6 +336,92 @@ class SteadyPreferences(private val context: Context) {
         val prefs = context.dataStore.data.first()
         val map = decodeMap(prefs[Keys.TEMPORARY_UNLOCKS_JSON])
         return (map[packageName] ?: 0L) > nowMillis
+    }
+
+    suspend fun revokeTemporaryUnlock(packageName: String) {
+        context.dataStore.edit { prefs ->
+            val current = decodeMap(prefs[Keys.TEMPORARY_UNLOCKS_JSON]).toMutableMap()
+            if (current.remove(packageName) != null) {
+                prefs[Keys.TEMPORARY_UNLOCKS_JSON] = json.encodeToString(current)
+            }
+        }
+    }
+
+    suspend fun setDopamineWalletEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DOPAMINE_WALLET_ENABLED] = enabled
+        }
+    }
+
+    suspend fun markVideoQuizzedToday(videoId: String) {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) return
+        val today = LocalDate.now().toString()
+        context.dataStore.edit { prefs ->
+            val current = decodeWallet(prefs[Keys.DOPAMINE_WALLET_JSON], today)
+            if (cleanId !in current.quizzedVideoIdsToday) {
+                val updated = current.copy(
+                    quizzedVideoIdsToday = current.quizzedVideoIdsToday + cleanId
+                )
+                prefs[Keys.DOPAMINE_WALLET_JSON] = json.encodeToString(updated)
+            }
+        }
+    }
+
+    suspend fun awardStudyPoints(pointsToAdd: Int): DopamineWallet {
+        if (pointsToAdd <= 0) {
+            return stateFlow.first().dopamineWallet
+        }
+        val today = LocalDate.now().toString()
+        var resultWallet = DopamineWallet(dateKey = today)
+        context.dataStore.edit { prefs ->
+            val current = decodeWallet(prefs[Keys.DOPAMINE_WALLET_JSON], today)
+            val headRoomPoints = (DopamineRules.MAX_DAILY_POINTS - current.pointsEarnedToday).coerceAtLeast(0)
+            val actualPointsAdded = pointsToAdd.coerceAtMost(headRoomPoints)
+            val maxRemainingAllowed = (DopamineRules.MAX_DAILY_SCROLL_SECONDS - current.usedScrollSecondsToday)
+                .coerceAtLeast(0)
+            val addedSeconds = actualPointsAdded * DopamineRules.SECONDS_PER_POINT
+            val newRemaining = (current.remainingScrollSeconds + addedSeconds)
+                .coerceIn(0, maxRemainingAllowed)
+            val updated = current.copy(
+                dateKey = today,
+                pointsEarnedToday = current.pointsEarnedToday + actualPointsAdded,
+                remainingScrollSeconds = newRemaining
+            )
+            prefs[Keys.DOPAMINE_WALLET_JSON] = json.encodeToString(updated)
+            resultWallet = updated
+        }
+        return resultWallet
+    }
+
+    suspend fun consumeScrollSeconds(seconds: Int): DopamineWallet {
+        val today = LocalDate.now().toString()
+        if (seconds <= 0) {
+            return decodeWallet(context.dataStore.data.first()[Keys.DOPAMINE_WALLET_JSON], today)
+        }
+        var resultWallet = DopamineWallet(dateKey = today)
+        context.dataStore.edit { prefs ->
+            val current = decodeWallet(prefs[Keys.DOPAMINE_WALLET_JSON], today)
+            val consumed = seconds.coerceAtMost(current.remainingScrollSeconds).coerceAtLeast(0)
+            val newRemaining = (current.remainingScrollSeconds - consumed).coerceAtLeast(0)
+            val newUsed = (current.usedScrollSecondsToday + consumed)
+                .coerceAtMost(DopamineRules.MAX_DAILY_SCROLL_SECONDS)
+            val updated = current.copy(
+                dateKey = today,
+                remainingScrollSeconds = newRemaining,
+                usedScrollSecondsToday = newUsed
+            )
+            prefs[Keys.DOPAMINE_WALLET_JSON] = json.encodeToString(updated)
+            resultWallet = updated
+        }
+        return resultWallet
+    }
+
+    private fun decodeWallet(raw: String?, today: String): DopamineWallet {
+        if (raw.isNullOrBlank()) return DopamineWallet(dateKey = today)
+        val decoded = runCatching { json.decodeFromString<DopamineWallet>(raw) }
+            .getOrDefault(DopamineWallet(dateKey = today))
+        return decoded.normalizedForToday(today)
     }
 
     private fun decodeMap(raw: String?): Map<String, Long> {

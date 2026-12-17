@@ -26,6 +26,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -41,6 +42,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.steady.focus.core.data.DopamineRules
 import com.steady.focus.core.design.SteadyColors
 import com.steady.focus.core.design.SteadyTypeTokens
 import java.util.Locale
@@ -56,6 +58,7 @@ private val QUICK_STUDY_TOPICS = listOf(
 @Composable
 fun FocusScreen(
     onOpenVault: () -> Unit,
+    onOpenStudy: () -> Unit = {},
     viewModel: FocusViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -144,6 +147,46 @@ fun FocusScreen(
                     notificationsGranted = state.permissions.notifications,
                     onClick = onOpenVault
                 )
+            }
+
+            if (state.dopamineWalletEnabled) {
+                val wallet = state.dopamineWallet
+                val usedFraction = (wallet.usedScrollSecondsToday.toFloat() /
+                    DopamineRules.MAX_DAILY_SCROLL_SECONDS.toFloat()).coerceIn(0f, 1f)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SteadyColors.SurfaceElevated)
+                        .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenStudy)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${wallet.pointsEarnedToday}/${DopamineRules.MAX_DAILY_POINTS} pts • ${wallet.remainingMinutes}m left",
+                            style = SteadyTypeTokens.MetricMono.copy(color = SteadyColors.AccentMint)
+                        )
+                        Text(
+                            text = "Used: ${wallet.usedMinutesToday}m / 60m",
+                            style = SteadyTypeTokens.Caption
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { usedFraction },
+                        color = SteadyColors.AccentMint,
+                        trackColor = SteadyColors.BgPrimary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                    )
+                }
             }
         }
 
