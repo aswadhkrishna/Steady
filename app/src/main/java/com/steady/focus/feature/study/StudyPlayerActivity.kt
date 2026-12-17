@@ -312,7 +312,7 @@ private fun StudyPlayerScreen(
                 }
             }
 
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = showControls && !isResolving,
                 enter = fadeIn(),
                 exit = fadeOut(),
