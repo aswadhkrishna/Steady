@@ -1,6 +1,9 @@
 package com.steady.focus.feature.tutor.data
 
 import com.steady.focus.core.data.KeyDefinition
+import com.steady.focus.core.data.PyqAttachment
+import com.steady.focus.core.data.PyqPredictionResult
+import com.steady.focus.core.data.PyqQuestion
 import com.steady.focus.core.data.StructuredStudyNote
 import com.steady.focus.feature.blocker.OneWordQuestion
 import kotlinx.coroutines.Dispatchers
@@ -374,6 +377,164 @@ object ByokLlmClient {
         }
     }
 
+    suspend fun predictPyqPaper(
+        provider: AiProvider,
+        apiKey: String,
+        model: String,
+        subjectHint: String,
+        examLevel: String,
+        pastedText: String,
+        attachments: List<PyqAttachment>
+    ): Result<PyqPredictionResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmedKey = apiKey.trim()
+            require(trimmedKey.isNotEmpty()) { "Configure your ${provider.displayName} API key in Vault first." }
+            val resolvedModel = model.trim().ifEmpty { provider.defaultModel }
+            val cleanSubject = subjectHint.trim().ifBlank { "General" }
+            val cleanLevel = examLevel.trim().ifBlank { "Board / University Exam" }
+
+            val binaryMedia = attachments.filter { it.isBinaryMedia && it.base64Data.isNotBlank() }
+            val textFiles = attachments.filter { !it.isBinaryMedia && it.extractedText.isNotBlank() }
+            val cleanPasted = pastedText.trim()
+
+            require(binaryMedia.isNotEmpty() || textFiles.isNotEmpty() || cleanPasted.isNotEmpty()) {
+                "Attach at least 1 PYQ file (PDF/photo/txt) or paste PYQ text first."
+            }
+
+            if (provider == AiProvider.GROQ && binaryMedia.isNotEmpty()) {
+                throw IllegalStateException(
+                    "PDF and photo reading requires Gemini (add a free Gemini key in Vault). Pasted text and .txt files work on Groq."
+                )
+            }
+
+            val systemPrompt = """
+                You are an expert exam-pattern analyst and academic question predictor.
+                Analyze the provided Previous Year Question Paper(s) (PDFs, photos, and/or text) and predict the most likely upcoming exam questions with complete, exam-ready model answers.
+                Return ONLY a valid JSON object matching this exact schema:
+                {
+                  "examTitle": "Crisp predicted paper title (e.g., Physics Plus Two — High-Yield Predicted Paper)",
+                  "subject": "Subject name",
+                  "patternInsight": "2-3 crisp sentences summarizing recurring themes, chapter weightage, and marks distribution observed in the PYQ(s).",
+                  "repeatedTopics": ["Topic 1", "Topic 2", "Topic 3", "Topic 4", "Topic 5"],
+                  "predictedQuestions": [
+                    {
+                      "marksTier": "1-2 Marks",
+                      "probability": "HIGH",
+                      "question": "Clear exam question",
+                      "modelAnswer": "Complete, well-structured, exam-ready answer",
+                      "whyLikely": "1-line reason tied directly to the PYQ pattern"
+                    }
+                  ]
+                }
+                Rules:
+                - Include 5-8 repeatedTopics.
+                - Generate 10-14 predictedQuestions distributed across "1-2 Marks", "3-4 Marks", and "6-8 Marks".
+                - marksTier MUST be strictly one of: "1-2 Marks", "3-4 Marks", "6-8 Marks".
+                - probability MUST be strictly "HIGH" or "MEDIUM".
+                - modelAnswer must be complete enough for full marks in the corresponding marksTier.
+                - Do NOT include markdown fences or extra text outside the JSON object.
+            """.trimIndent()
+
+            val userPrompt = buildString {
+                appendLine("Subject: $cleanSubject")
+                appendLine("Exam Level: $cleanLevel")
+                if (attachments.isNotEmpty()) {
+                    appendLine("Attached PYQ files: ${attachments.joinToString(", ") { it.displayName }}")
+                }
+                textFiles.forEach { file ->
+                    appendLine("\n--- ${file.displayName} ---")
+                    appendLine(file.extractedText.take(12_000))
+                }
+                if (cleanPasted.isNotEmpty()) {
+                    appendLine("\n--- Pasted PYQ Text ---")
+                    appendLine(cleanPasted.take(14_000))
+                }
+                appendLine("\nAnalyze the PYQ pattern and generate the predicted upcoming Q&A JSON.")
+            }
+
+            val pyqClient = client.newBuilder()
+                .readTimeout(90, TimeUnit.SECONDS)
+                .build()
+
+            val raw = when (provider) {
+                AiProvider.GEMINI -> callGeminiMultimodal(
+                    httpClient = pyqClient,
+                    apiKey = trimmedKey,
+                    model = resolvedModel,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    binaryAttachments = binaryMedia,
+                    temperature = 0.25
+                )
+
+                AiProvider.GROQ -> callGroq(
+                    apiKey = trimmedKey,
+                    model = resolvedModel,
+                    systemPrompt = systemPrompt,
+                    messages = listOf(
+                        ChatMessage(
+                            id = "pyq_req",
+                            role = ChatRole.USER,
+                            content = userPrompt,
+                            timestampMillis = System.currentTimeMillis()
+                        )
+                    ),
+                    jsonMode = true,
+                    temperature = 0.25,
+                    httpClient = pyqClient
+                )
+            }
+
+            val cleaned = extractJsonObject(raw)
+            val parsed = json.decodeFromString<PyqPredictionResult>(cleaned)
+            normalizePyqResult(parsed, cleanSubject, cleanLevel)
+        }
+    }
+
+    private fun normalizePyqResult(
+        parsed: PyqPredictionResult,
+        fallbackSubject: String,
+        examLevel: String
+    ): PyqPredictionResult {
+        val validQuestions = parsed.predictedQuestions.mapNotNull { q ->
+            val qText = q.question.trim()
+            val ansText = q.modelAnswer.trim()
+            if (qText.isEmpty() || ansText.isEmpty()) {
+                null
+            } else {
+                PyqQuestion(
+                    marksTier = normalizeMarksTier(q.marksTier),
+                    probability = if (q.probability.trim().equals("MEDIUM", ignoreCase = true)) "MEDIUM" else "HIGH",
+                    question = qText,
+                    modelAnswer = ansText,
+                    whyLikely = q.whyLikely.trim().ifBlank { "Recurring concept across previous papers." }
+                )
+            }
+        }
+        require(validQuestions.isNotEmpty()) {
+            "Model did not return any valid predicted questions. Please try again."
+        }
+        val cleanSubject = parsed.subject.trim().ifBlank { fallbackSubject }
+        return PyqPredictionResult(
+            examTitle = parsed.examTitle.trim().ifBlank { "$cleanSubject ($examLevel) Predicted Paper" },
+            subject = cleanSubject,
+            patternInsight = parsed.patternInsight.trim().ifBlank {
+                "Recurring conceptual and application questions identified from the uploaded paper(s)."
+            },
+            repeatedTopics = parsed.repeatedTopics.map { it.trim() }.filter { it.isNotEmpty() }.take(8),
+            predictedQuestions = validQuestions.take(14)
+        )
+    }
+
+    private fun normalizeMarksTier(rawTier: String): String {
+        val lower = rawTier.lowercase()
+        return when {
+            "1" in lower || "2" in lower -> "1-2 Marks"
+            "6" in lower || "7" in lower || "8" in lower || "5" in lower || "long" in lower -> "6-8 Marks"
+            else -> "3-4 Marks"
+        }
+    }
+
     private fun parseOneWordQuestion(raw: String): OneWordQuestion {
         val cleaned = extractJsonObject(raw)
         val parsed = json.decodeFromString<OneWordQuestion>(cleaned)
@@ -512,13 +673,81 @@ object ByokLlmClient {
         }
     }
 
+    private fun callGeminiMultimodal(
+        httpClient: OkHttpClient,
+        apiKey: String,
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+        binaryAttachments: List<PyqAttachment>,
+        temperature: Double
+    ): String {
+        val encodedModel = URLEncoder.encode(model, "UTF-8")
+        val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$encodedModel:generateContent?key=$encodedKey"
+
+        val payload = buildJsonObject {
+            putJsonObject("systemInstruction") {
+                putJsonArray("parts") {
+                    add(buildJsonObject { put("text", systemPrompt) })
+                }
+            }
+            putJsonArray("contents") {
+                add(
+                    buildJsonObject {
+                        put("role", "user")
+                        putJsonArray("parts") {
+                            binaryAttachments.forEach { attachment ->
+                                add(
+                                    buildJsonObject {
+                                        putJsonObject("inline_data") {
+                                            put("mime_type", attachment.mimeType)
+                                            put("data", attachment.base64Data)
+                                        }
+                                    }
+                                )
+                            }
+                            add(buildJsonObject { put("text", userPrompt) })
+                        }
+                    }
+                )
+            }
+            putJsonObject("generationConfig") {
+                put("temperature", temperature)
+                put("responseMimeType", "application/json")
+            }
+        }
+
+        val request = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IllegalStateException(extractErrorMessage(body, response.code, "Gemini"))
+            }
+            val root = json.parseToJsonElement(body).jsonObject
+            val candidates = root["candidates"]?.jsonArray
+                ?: throw IllegalStateException("Gemini returned no candidates.")
+            val first = candidates.firstOrNull()?.jsonObject
+                ?: throw IllegalStateException("Gemini response was empty.")
+            val parts = first["content"]?.jsonObject?.get("parts")?.jsonArray
+                ?: throw IllegalStateException("Gemini content missing parts.")
+            return parts.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.content }
+                .joinToString("\n")
+        }
+    }
+
     private fun callGroq(
         apiKey: String,
         model: String,
         systemPrompt: String,
         messages: List<ChatMessage>,
         jsonMode: Boolean,
-        temperature: Double
+        temperature: Double,
+        httpClient: OkHttpClient = client
     ): String {
         val url = "https://api.groq.com/openai/v1/chat/completions"
 
@@ -554,7 +783,7 @@ object ByokLlmClient {
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        client.newCall(request).execute().use { response ->
+        httpClient.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw IllegalStateException(extractErrorMessage(body, response.code, "Groq"))

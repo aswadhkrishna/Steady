@@ -52,13 +52,15 @@ import com.steady.focus.core.data.SavedStudyNote
 import com.steady.focus.core.data.StudyVideoItem
 import com.steady.focus.core.design.SteadyColors
 import com.steady.focus.core.design.SteadyTypeTokens
+import com.steady.focus.feature.study.pyq.PyqSection
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 private enum class StudySubTab {
     LECTURES,
-    NOTES
+    NOTES,
+    PYQ
 }
 
 @Composable
@@ -81,6 +83,9 @@ fun StudyScreen(
             onConsumePendingSubTab()
         } else if (pendingSubTab == "LECTURES") {
             activeSubTab = StudySubTab.LECTURES
+            onConsumePendingSubTab()
+        } else if (pendingSubTab == "PYQ") {
+            activeSubTab = StudySubTab.PYQ
             onConsumePendingSubTab()
         }
     }
@@ -219,40 +224,42 @@ fun StudyScreen(
                         )
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(SteadyColors.AccentMint.copy(alpha = 0.14f))
-                            .border(1.dp, SteadyColors.AccentMint.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
-                            .clickable {
-                                if (activeSubTab == StudySubTab.LECTURES) {
-                                    viewModel.clearStatusMessage()
-                                    showAddDialog = true
-                                } else {
-                                    viewModel.clearNoteError()
-                                    showAddNoteSheet = true
+                    if (activeSubTab != StudySubTab.PYQ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(SteadyColors.AccentMint.copy(alpha = 0.14f))
+                                .border(1.dp, SteadyColors.AccentMint.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                                .clickable {
+                                    if (activeSubTab == StudySubTab.LECTURES) {
+                                        viewModel.clearStatusMessage()
+                                        showAddDialog = true
+                                    } else {
+                                        viewModel.clearNoteError()
+                                        showAddNoteSheet = true
+                                    }
                                 }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Add,
-                            contentDescription = if (activeSubTab == StudySubTab.LECTURES) "Add Source" else "Add Note",
-                            tint = SteadyColors.AccentMint,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = if (activeSubTab == StudySubTab.LECTURES) "Add" else "Add Note",
-                            style = SteadyTypeTokens.Caption.copy(color = SteadyColors.AccentMint)
-                        )
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = if (activeSubTab == StudySubTab.LECTURES) "Add Source" else "Add Note",
+                                tint = SteadyColors.AccentMint,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (activeSubTab == StudySubTab.LECTURES) "Add" else "Add Note",
+                                style = SteadyTypeTokens.Caption.copy(color = SteadyColors.AccentMint)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Segmented toggle: Lectures | Notes
+        // Segmented toggle: Lectures | Notes | PYQ
         item {
             Row(
                 modifier = Modifier
@@ -265,7 +272,11 @@ fun StudyScreen(
             ) {
                 StudySubTab.entries.forEach { tab ->
                     val selected = activeSubTab == tab
-                    val label = if (tab == StudySubTab.LECTURES) "Lectures" else "Notes (${state.savedNotes.size})"
+                    val label = when (tab) {
+                        StudySubTab.LECTURES -> "Lectures"
+                        StudySubTab.NOTES -> "Notes (${state.savedNotes.size})"
+                        StudySubTab.PYQ -> "PYQ"
+                    }
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -312,7 +323,34 @@ fun StudyScreen(
             }
         }
 
-        if (activeSubTab == StudySubTab.NOTES) {
+        if (activeSubTab == StudySubTab.PYQ) {
+            item {
+                PyqSection(
+                    aiConfigured = state.aiConfigured,
+                    aiProvider = state.aiProvider,
+                    subject = state.pyqSubject,
+                    examLevel = state.pyqExamLevel,
+                    pastedText = state.pyqPastedText,
+                    attachments = state.pyqAttachments,
+                    isProcessingFiles = state.isProcessingPyqFiles,
+                    isPredicting = state.isPredictingPyq,
+                    isSavingPdf = state.isSavingPyqPdf,
+                    errorMessage = state.pyqErrorMessage,
+                    prediction = state.pyqPrediction,
+                    savedPyqNote = state.savedPyqNote,
+                    savedNotes = state.savedNotes,
+                    onSubjectChange = viewModel::updatePyqSubject,
+                    onExamLevelChange = viewModel::updatePyqExamLevel,
+                    onPastedTextChange = viewModel::updatePyqPastedText,
+                    onAddFiles = viewModel::addPyqFiles,
+                    onRemoveAttachment = viewModel::removePyqAttachment,
+                    onClearError = viewModel::clearPyqError,
+                    onPredict = viewModel::predictPyq,
+                    onSaveAsPdf = viewModel::saveCurrentPyqAsPdf,
+                    onOpenSavedNote = { selectedNote = it }
+                )
+            }
+        } else if (activeSubTab == StudySubTab.NOTES) {
             if (noteSubjects.size > 1) {
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

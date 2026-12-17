@@ -55,7 +55,9 @@ data class ResolvedStreams(
 @Serializable
 enum class NoteSourceType {
     YOUTUBE,
-    MANUAL
+    MANUAL,
+    TUTOR,
+    PYQ
 }
 
 @Serializable
@@ -86,4 +88,32 @@ data class SavedStudyNote(
     val rawBody: String = "",
     val pdfFilePath: String = "",
     val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+data class PyqAttachment(
+    val id: String,
+    val displayName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val base64Data: String = "",
+    val extractedText: String = "",
+    val isBinaryMedia: Boolean = true
+)
+
+@Serializable
+data class PyqQuestion(
+    val marksTier: String = "3-4 Marks",
+    val probability: String = "HIGH",
+    val question: String = "",
+    val modelAnswer: String = "",
+    val whyLikely: String = ""
+)
+
+@Serializable
+data class PyqPredictionResult(
+    val examTitle: String = "",
+    val subject: String = "General",
+    val patternInsight: String = "",
+    val repeatedTopics: List<String> = emptyList(),
+    val predictedQuestions: List<PyqQuestion> = emptyList()
 )

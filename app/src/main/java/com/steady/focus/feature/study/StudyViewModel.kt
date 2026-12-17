@@ -1,15 +1,21 @@
 package com.steady.focus.feature.study
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.steady.focus.core.data.DopamineWallet
 import com.steady.focus.core.data.NoteSourceType
+import com.steady.focus.core.data.PyqAttachment
+import com.steady.focus.core.data.PyqPredictionResult
 import com.steady.focus.core.data.SavedStudyNote
 import com.steady.focus.core.data.SteadyPreferences
 import com.steady.focus.core.data.StudyVideoItem
 import com.steady.focus.core.data.WhitelistedChannel
 import com.steady.focus.core.data.WhitelistedPlaylist
+import com.steady.focus.feature.study.pyq.PyqAttachmentProcessor
+import com.steady.focus.feature.tutor.data.AiProvider
+import com.steady.focus.feature.tutor.data.ByokLlmClient
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -35,8 +41,19 @@ data class StudyUiState(
     val dopamineWallet: DopamineWallet = DopamineWallet(),
     val savedNotes: List<SavedStudyNote> = emptyList(),
     val aiConfigured: Boolean = false,
+    val aiProvider: AiProvider = AiProvider.GEMINI,
     val isGeneratingNote: Boolean = false,
-    val noteErrorMessage: String? = null
+    val noteErrorMessage: String? = null,
+    val pyqAttachments: List<PyqAttachment> = emptyList(),
+    val pyqPastedText: String = "",
+    val pyqSubject: String = "Physics",
+    val pyqExamLevel: String = "Plus Two / HSE",
+    val isProcessingPyqFiles: Boolean = false,
+    val isPredictingPyq: Boolean = false,
+    val isSavingPyqPdf: Boolean = false,
+    val pyqErrorMessage: String? = null,
+    val pyqPrediction: PyqPredictionResult? = null,
+    val savedPyqNote: SavedStudyNote? = null
 )
 
 class StudyViewModel(application: Application) : AndroidViewModel(application) {
@@ -69,7 +86,8 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
                         dopamineWalletEnabled = state.dopamineWalletEnabled,
                         dopamineWallet = state.dopamineWallet,
                         savedNotes = state.savedNotes,
-                        aiConfigured = state.isAiConfigured
+                        aiConfigured = state.isAiConfigured,
+                        aiProvider = state.aiProvider
                     )
                 }
 
@@ -236,6 +254,127 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
                 StudyPdfGenerator.deletePdfFile(target.pdfFilePath)
             }
             preferences.deleteStudyNote(noteId)
+        }
+    }
+
+    fun addPyqFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProcessingPyqFiles = true, pyqErrorMessage = null) }
+            val current = _uiState.value.pyqAttachments
+            PyqAttachmentProcessor.processUris(
+                context = getApplication<Application>().applicationContext,
+                uris = uris,
+                existingAttachments = current
+            ).onSuccess { added ->
+                _uiState.update {
+                    it.copy(
+                        pyqAttachments = (it.pyqAttachments + added).take(PyqAttachmentProcessor.MAX_FILES),
+                        isProcessingPyqFiles = false
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isProcessingPyqFiles = false,
+                        pyqErrorMessage = err.message ?: "Failed to read selected PYQ file."
+                    )
+                }
+            }
+        }
+    }
+
+    fun removePyqAttachment(id: String) {
+        _uiState.update {
+            it.copy(
+                pyqAttachments = it.pyqAttachments.filterNot { att -> att.id == id },
+                pyqErrorMessage = null
+            )
+        }
+    }
+
+    fun updatePyqSubject(subject: String) {
+        _uiState.update { it.copy(pyqSubject = subject) }
+    }
+
+    fun updatePyqExamLevel(level: String) {
+        _uiState.update { it.copy(pyqExamLevel = level) }
+    }
+
+    fun updatePyqPastedText(text: String) {
+        _uiState.update { it.copy(pyqPastedText = text) }
+    }
+
+    fun clearPyqError() {
+        _uiState.update { it.copy(pyqErrorMessage = null) }
+    }
+
+    fun predictPyq() {
+        val current = _uiState.value
+        if (current.isPredictingPyq || current.isProcessingPyqFiles) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isPredictingPyq = true,
+                    pyqErrorMessage = null,
+                    savedPyqNote = null
+                )
+            }
+            val latestState = preferences.stateFlow.first()
+            ByokLlmClient.predictPyqPaper(
+                provider = latestState.aiProvider,
+                apiKey = latestState.aiApiKey,
+                model = latestState.aiModel,
+                subjectHint = current.pyqSubject,
+                examLevel = current.pyqExamLevel,
+                pastedText = current.pyqPastedText,
+                attachments = current.pyqAttachments
+            ).onSuccess { result ->
+                _uiState.update {
+                    it.copy(
+                        isPredictingPyq = false,
+                        pyqPrediction = result
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isPredictingPyq = false,
+                        pyqErrorMessage = err.message ?: "Failed to predict PYQ questions."
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveCurrentPyqAsPdf() {
+        val prediction = _uiState.value.pyqPrediction ?: return
+        if (_uiState.value.isSavingPyqPdf) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingPyqPdf = true, pyqErrorMessage = null) }
+            runCatching {
+                StudyNoteCreator.savePyqPredictionAsNote(
+                    context = getApplication<Application>().applicationContext,
+                    prediction = prediction,
+                    preferences = preferences
+                )
+            }.onSuccess { savedNote ->
+                _uiState.update {
+                    it.copy(
+                        isSavingPyqPdf = false,
+                        savedPyqNote = savedNote
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSavingPyqPdf = false,
+                        pyqErrorMessage = err.message ?: "Failed to export PYQ A4 PDF."
+                    )
+                }
+            }
         }
     }
 }

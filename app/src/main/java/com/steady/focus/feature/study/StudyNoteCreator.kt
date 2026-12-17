@@ -2,6 +2,7 @@ package com.steady.focus.feature.study
 
 import android.content.Context
 import com.steady.focus.core.data.NoteSourceType
+import com.steady.focus.core.data.PyqPredictionResult
 import com.steady.focus.core.data.SavedStudyNote
 import com.steady.focus.core.data.SteadyPreferences
 import com.steady.focus.core.data.SteadyState
@@ -77,5 +78,46 @@ object StudyNoteCreator {
             preferences.saveStudyNote(finalNote)
             finalNote
         }
+    }
+
+    suspend fun savePyqPredictionAsNote(
+        context: Context,
+        prediction: PyqPredictionResult,
+        preferences: SteadyPreferences = SteadyPreferences(context)
+    ): SavedStudyNote = withContext(Dispatchers.IO) {
+        val noteId = UUID.randomUUID().toString().take(12)
+        val cleanTitle = prediction.examTitle.trim().ifBlank { "${prediction.subject} Predicted Paper" }
+        val cleanSubject = prediction.subject.trim().ifBlank { "General" }
+
+        val pdfFile = StudyPdfGenerator.generatePyqPredictionPdf(
+            context = context,
+            noteId = noteId,
+            prediction = prediction
+        )
+
+        val formattedQuestions = prediction.predictedQuestions.map { q ->
+            "[${q.marksTier} • ${q.probability}] ${q.question}\nWhy Likely: ${q.whyLikely}\nAnswer: ${q.modelAnswer}"
+        }
+
+        val structured = StructuredStudyNote(
+            title = cleanTitle,
+            subject = cleanSubject,
+            summary = prediction.patternInsight,
+            revisionPoints = prediction.repeatedTopics,
+            likelyExamQuestions = formattedQuestions
+        )
+
+        val savedNote = SavedStudyNote(
+            id = noteId,
+            title = cleanTitle,
+            subject = cleanSubject,
+            sourceType = NoteSourceType.PYQ,
+            sourceLabel = "PYQ Predictor • ${prediction.predictedQuestions.size} Q&A",
+            structuredNote = structured,
+            pdfFilePath = pdfFile.absolutePath,
+            createdAtMillis = System.currentTimeMillis()
+        )
+        preferences.saveStudyNote(savedNote)
+        savedNote
     }
 }

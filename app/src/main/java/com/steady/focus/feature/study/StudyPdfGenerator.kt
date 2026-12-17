@@ -13,6 +13,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import com.steady.focus.core.data.PyqPredictionResult
 import com.steady.focus.core.data.SavedStudyNote
 import java.io.File
 import java.io.FileOutputStream
@@ -143,6 +144,127 @@ object StudyPdfGenerator {
         outFile
     }
 
+    fun generatePyqPredictionPdf(
+        context: Context,
+        noteId: String,
+        prediction: PyqPredictionResult
+    ): File {
+        val notesDir = File(context.filesDir, "notes").apply {
+            if (!exists()) mkdirs()
+        }
+        val outFile = File(notesDir, "steady_note_${noteId}.pdf")
+
+        val document = PdfDocument()
+        val writer = A4PageWriter(document)
+        val dateText = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
+
+        writer.drawMintAccentBar(spacingAfter = 10f)
+
+        writer.drawText(
+            text = "STEADY PYQ PREDICTOR & ANSWER KEY  •  ${prediction.subject.uppercase(Locale.US)}  •  $dateText",
+            paint = writer.metaPaint,
+            spacingAfter = 8f
+        )
+
+        writer.drawText(
+            text = prediction.examTitle.ifBlank { "${prediction.subject} Predicted Paper" },
+            paint = writer.titlePaint,
+            spacingAfter = 6f
+        )
+
+        writer.drawText(
+            text = "${prediction.predictedQuestions.size} Predicted Questions • Offline Exam Revision Key",
+            paint = writer.subMetaPaint,
+            spacingAfter = 10f
+        )
+
+        writer.drawDivider(spacingAfter = 14f)
+
+        if (prediction.patternInsight.isNotBlank()) {
+            writer.drawSectionHeader("PATTERN INSIGHT")
+            writer.drawText(prediction.patternInsight, writer.bodyPaint, spacingAfter = 12f)
+        }
+
+        if (prediction.repeatedTopics.isNotEmpty()) {
+            writer.drawSectionHeader("HIGH-FREQUENCY TOPICS")
+            prediction.repeatedTopics.forEach { topic ->
+                writer.drawText(
+                    text = "• $topic",
+                    paint = writer.bodyPaint,
+                    spacingAfter = 5f,
+                    indentPx = 8
+                )
+            }
+            writer.advanceY(10f)
+        }
+
+        val tiers = listOf("1-2 Marks", "3-4 Marks", "6-8 Marks")
+        var questionIndex = 1
+        tiers.forEach { tier ->
+            val tierQuestions = prediction.predictedQuestions.filter { it.marksTier == tier }
+            if (tierQuestions.isNotEmpty()) {
+                writer.drawSectionHeader("PREDICTED QUESTIONS — ${tier.uppercase(Locale.US)}")
+                tierQuestions.forEach { q ->
+                    writer.drawText(
+                        text = "Q$questionIndex. [${q.probability}] ${q.question}",
+                        paint = writer.questionPaint,
+                        spacingAfter = 4f
+                    )
+                    if (q.whyLikely.isNotBlank()) {
+                        writer.drawText(
+                            text = "Why Likely: ${q.whyLikely}",
+                            paint = writer.subMetaPaint,
+                            spacingAfter = 4f,
+                            indentPx = 10
+                        )
+                    }
+                    writer.drawText(
+                        text = "Answer: ${q.modelAnswer}",
+                        paint = writer.bodyPaint,
+                        spacingAfter = 10f,
+                        indentPx = 10
+                    )
+                    questionIndex++
+                }
+            }
+        }
+
+        val remainingQuestions = prediction.predictedQuestions.filter { it.marksTier !in tiers }
+        if (remainingQuestions.isNotEmpty()) {
+            writer.drawSectionHeader("ADDITIONAL PREDICTED QUESTIONS")
+            remainingQuestions.forEach { q ->
+                writer.drawText(
+                    text = "Q$questionIndex. [${q.probability} • ${q.marksTier}] ${q.question}",
+                    paint = writer.questionPaint,
+                    spacingAfter = 4f
+                )
+                if (q.whyLikely.isNotBlank()) {
+                    writer.drawText(
+                        text = "Why Likely: ${q.whyLikely}",
+                        paint = writer.subMetaPaint,
+                        spacingAfter = 4f,
+                        indentPx = 10
+                    )
+                }
+                writer.drawText(
+                    text = "Answer: ${q.modelAnswer}",
+                    paint = writer.bodyPaint,
+                    spacingAfter = 10f,
+                    indentPx = 10
+                )
+                questionIndex++
+            }
+        }
+
+        writer.finishCurrentPage()
+
+        FileOutputStream(outFile).use { fos ->
+            document.writeTo(fos)
+        }
+        document.close()
+        return outFile
+    }
+
     fun openPdf(context: Context, pdfPath: String) {
         val file = File(pdfPath)
         if (!file.exists()) {
@@ -243,6 +365,16 @@ object StudyPdfGenerator {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
 
+        val questionPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(18, 22, 28)
+            textSize = 11.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+
+        private val mintBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(46, 196, 134)
+        }
+
         private val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(218, 222, 228)
             strokeWidth = 1f
@@ -286,6 +418,12 @@ object StudyPdfGenerator {
 
         fun advanceY(delta: Float) {
             cursorY += delta
+        }
+
+        fun drawMintAccentBar(spacingAfter: Float = 10f) {
+            ensureSpace(spacingAfter + 6f)
+            canvas?.drawRect(MARGIN_X, cursorY, PAGE_WIDTH - MARGIN_X, cursorY + 3f, mintBarPaint)
+            cursorY += 3f + spacingAfter
         }
 
         fun drawDivider(spacingAfter: Float = 10f) {
