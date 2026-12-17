@@ -185,6 +185,16 @@ private fun StudyPlayerScreen(
     }
     val alreadyQuizzedToday = activeVideoId.isNotBlank() && activeVideoId in wallet.quizzedVideoIdsToday
 
+    val okHttpDataSourceFactory = remember {
+        OkHttpDataSource.Factory(OkHttpDownloader.defaultClient())
+    }
+
+    val exoPlayer = remember {
+        ExoPlayer.Builder(context).build().apply {
+            playWhenReady = true
+        }
+    }
+
     fun launchLectureFaq() {
         exoPlayer.pause()
         val streams = resolvedStreams
@@ -211,16 +221,6 @@ private fun StudyPlayerScreen(
 
     BackHandler(enabled = watchedSeconds >= 20 && !alreadyQuizzedToday && !hasTriggeredAutoQuiz) {
         handleBackAction()
-    }
-
-    val okHttpDataSourceFactory = remember {
-        OkHttpDataSource.Factory(OkHttpDownloader.defaultClient())
-    }
-
-    val exoPlayer = remember {
-        ExoPlayer.Builder(context).build().apply {
-            playWhenReady = true
-        }
     }
 
     DisposableEffect(exoPlayer) {
