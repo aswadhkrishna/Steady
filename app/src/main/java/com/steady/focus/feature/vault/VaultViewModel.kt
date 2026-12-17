@@ -1,0 +1,168 @@
+package com.steady.focus.feature.vault
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.steady.focus.core.audio.MemeSoundManager
+import com.steady.focus.core.data.SoundBucket
+import com.steady.focus.core.data.SoundClip
+import com.steady.focus.core.data.SteadyPreferences
+import com.steady.focus.feature.blocker.PermissionStatus
+import com.steady.focus.feature.blocker.PermissionUtils
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class InstalledAppInfo(
+    val packageName: String,
+    val label: String
+)
+
+data class VaultUiState(
+    val blockedPackages: Set<String> = emptySet(),
+    val installedApps: List<InstalledAppInfo> = emptyList(),
+    val isLoadingApps: Boolean = false,
+    val strictModeEnabled: Boolean = false,
+    val soundClips: List<SoundClip> = emptyList(),
+    val headphonesConnected: Boolean = false,
+    val playingClipId: String? = null,
+    val permissions: PermissionStatus = PermissionStatus(),
+    val statusMessage: String? = null
+)
+
+class VaultViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val context = application.applicationContext
+    private val preferences = SteadyPreferences(context)
+    private val soundManager = MemeSoundManager(context)
+
+    private val _uiState = MutableStateFlow(
+        VaultUiState(
+            headphonesConnected = soundManager.areHeadphonesConnected(),
+            permissions = PermissionUtils.checkAll(context)
+        )
+    )
+    val uiState: StateFlow<VaultUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            preferences.stateFlow.collect { state ->
+                _uiState.update {
+                    it.copy(
+                        blockedPackages = state.blockedPackages,
+                        strictModeEnabled = state.strictModeEnabled,
+                        soundClips = state.soundClips
+                    )
+                }
+            }
+        }
+        loadInstalledApps()
+    }
+
+    fun refreshDeviceState() {
+        _uiState.update {
+            it.copy(
+                permissions = PermissionUtils.checkAll(context),
+                headphonesConnected = soundManager.areHeadphonesConnected()
+            )
+        }
+    }
+
+    fun loadInstalledApps() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingApps = true) }
+            val apps = withContext(Dispatchers.IO) {
+                val pm = context.packageManager
+                val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                }
+                pm.queryIntentActivities(launcherIntent, 0)
+                    .mapNotNull { resolveInfo ->
+                        val pkg = resolveInfo.activityInfo?.packageName ?: return@mapNotNull null
+                        if (pkg == context.packageName) return@mapNotNull null
+                        val label = resolveInfo.loadLabel(pm).toString()
+                        InstalledAppInfo(packageName = pkg, label = label)
+                    }
+                    .distinctBy { it.packageName }
+                    .sortedBy { it.label.lowercase() }
+            }
+            _uiState.update { it.copy(installedApps = apps, isLoadingApps = false) }
+        }
+    }
+
+    fun toggleBlockedPackage(packageName: String) {
+        viewModelScope.launch {
+            preferences.toggleBlockedPackage(packageName)
+        }
+    }
+
+    fun setStrictMode(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setStrictMode(enabled)
+        }
+    }
+
+    fun importAudioClip(uri: Uri, bucket: SoundBucket) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = soundManager.importClip(uri, bucket)
+            result.onSuccess { clip ->
+                preferences.addSoundClip(clip)
+                _uiState.update {
+                    it.copy(statusMessage = "Added ${clip.displayName} to ${bucket.name.lowercase()} pack.")
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(statusMessage = err.message ?: "Failed to import audio clip.")
+                }
+            }
+        }
+    }
+
+    fun togglePreviewClip(clip: SoundClip) {
+        if (_uiState.value.playingClipId == clip.id) {
+            soundManager.stop()
+            _uiState.update { it.copy(playingClipId = null) }
+            return
+        }
+
+        if (clip.bucket == SoundBucket.EXPLICIT && !soundManager.areHeadphonesConnected()) {
+            _uiState.update {
+                it.copy(statusMessage = "Connect headphones to preview Explicit clips.")
+            }
+            return
+        }
+
+        _uiState.update { it.copy(playingClipId = clip.id) }
+        soundManager.playPreview(clip) {
+            _uiState.update { state ->
+                if (state.playingClipId == clip.id) state.copy(playingClipId = null) else state
+            }
+        }
+    }
+
+    fun deleteClip(clip: SoundClip) {
+        if (_uiState.value.playingClipId == clip.id) {
+            soundManager.stop()
+            _uiState.update { it.copy(playingClipId = null) }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            soundManager.deleteClip(clip)
+            preferences.removeSoundClip(clip.id)
+        }
+    }
+
+    fun clearStatusMessage() {
+        _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    override fun onCleared() {
+        soundManager.stop()
+        super.onCleared()
+    }
+}

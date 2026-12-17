@@ -1,0 +1,505 @@
+package com.steady.focus.feature.vault
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.VolumeOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.steady.focus.core.data.SoundBucket
+import com.steady.focus.core.data.SoundClip
+import com.steady.focus.core.design.SteadyColors
+import com.steady.focus.core.design.SteadyTypeTokens
+import com.steady.focus.feature.blocker.PermissionUtils
+
+@Composable
+fun VaultScreen(
+    viewModel: VaultViewModel = viewModel()
+) {
+    val context = LocalContext.current
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    var showAppPicker by remember { mutableStateOf(false) }
+    var pendingBucket by remember { mutableStateOf(SoundBucket.CLEAN) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshDeviceState()
+    }
+
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importAudioClip(uri, pendingBucket)
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.refreshDeviceState()
+    }
+
+    if (showAppPicker) {
+        AppPickerSheet(
+            installedApps = state.installedApps,
+            blockedPackages = state.blockedPackages,
+            isLoading = state.isLoadingApps,
+            onTogglePackage = viewModel::toggleBlockedPackage,
+            onDismiss = { showAppPicker = false }
+        )
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SteadyColors.BgPrimary)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 16.dp,
+            bottom = 112.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text(
+                text = "Vault",
+                style = SteadyTypeTokens.ScreenTitle
+            )
+        }
+
+        if (state.statusMessage != null) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(SteadyColors.SurfaceElevated)
+                        .border(1.dp, SteadyColors.AccentMint.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+                        .clickable { viewModel.clearStatusMessage() }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = state.statusMessage.orEmpty(),
+                        style = SteadyTypeTokens.Caption.copy(color = SteadyColors.TextPrimary),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Dismiss",
+                        style = SteadyTypeTokens.Caption.copy(color = SteadyColors.AccentMint)
+                    )
+                }
+            }
+        }
+
+        // Section 1: Blocked Apps
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "BLOCKED APPS",
+                style = SteadyTypeTokens.SectionHeader
+            )
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SteadyColors.SurfaceElevated)
+                    .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+                    .clickable { showAppPicker = true }
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Apps,
+                        contentDescription = null,
+                        tint = SteadyColors.AccentMint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "App Blocklist",
+                            style = SteadyTypeTokens.RowTitle
+                        )
+                        Text(
+                            text = "${state.blockedPackages.size} apps selected",
+                            style = SteadyTypeTokens.Caption
+                        )
+                    }
+                }
+                Text(
+                    text = "Manage",
+                    style = SteadyTypeTokens.Caption.copy(color = SteadyColors.AccentMint)
+                )
+            }
+        }
+
+        // Section 2: Strict Mode
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "SESSION PROTECTION",
+                style = SteadyTypeTokens.SectionHeader
+            )
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SteadyColors.SurfaceElevated)
+                    .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Strict Mode",
+                        style = SteadyTypeTokens.RowTitle
+                    )
+                    Text(
+                        text = "Requires anti-cheat confirmation before ending a session early",
+                        style = SteadyTypeTokens.Caption
+                    )
+                }
+                Switch(
+                    checked = state.strictModeEnabled,
+                    onCheckedChange = viewModel::setStrictMode,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = SteadyColors.BgPrimary,
+                        checkedTrackColor = SteadyColors.SemanticRoastRed,
+                        uncheckedThumbColor = SteadyColors.TextMuted,
+                        uncheckedTrackColor = SteadyColors.BgPrimary
+                    )
+                )
+            }
+        }
+
+        // Section 3: BYOS Sound Pack
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "ROAST SOUND PACK (BYOS)",
+                style = SteadyTypeTokens.SectionHeader
+            )
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SteadyColors.SurfaceElevated)
+                    .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (state.headphonesConnected) Icons.Outlined.Headphones else Icons.Outlined.VolumeOff,
+                    contentDescription = null,
+                    tint = if (state.headphonesConnected) SteadyColors.AccentMint else SteadyColors.TextMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column {
+                    Text(
+                        text = if (state.headphonesConnected) "Headphones Connected" else "No Headphones Detected",
+                        style = SteadyTypeTokens.RowTitle
+                    )
+                    Text(
+                        text = if (state.headphonesConnected) {
+                            "Explicit & Clean roast clips are eligible"
+                        } else {
+                            "Speaker-safe mode: only Clean clips will play"
+                        },
+                        style = SteadyTypeTokens.Caption
+                    )
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ImportBucketButton(
+                    label = "Add Clean Clip",
+                    accentColor = SteadyColors.AccentMint,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        pendingBucket = SoundBucket.CLEAN
+                        audioPickerLauncher.launch(arrayOf("audio/mpeg", "audio/ogg", "audio/wav", "audio/*"))
+                    }
+                )
+                ImportBucketButton(
+                    label = "Add Explicit Clip",
+                    accentColor = SteadyColors.SemanticRoastRed,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        pendingBucket = SoundBucket.EXPLICIT
+                        audioPickerLauncher.launch(arrayOf("audio/mpeg", "audio/ogg", "audio/wav", "audio/*"))
+                    }
+                )
+            }
+        }
+
+        if (state.soundClips.isEmpty()) {
+            item {
+                Text(
+                    text = "No custom audio clips imported yet (.mp3, .ogg, .wav). Text roasts still work silently.",
+                    style = SteadyTypeTokens.Caption,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+            }
+        } else {
+            items(state.soundClips, key = { it.id }) { clip ->
+                SoundClipRow(
+                    clip = clip,
+                    isPlaying = state.playingClipId == clip.id,
+                    onTogglePlay = { viewModel.togglePreviewClip(clip) },
+                    onDelete = { viewModel.deleteClip(clip) }
+                )
+            }
+        }
+
+        // Section 4: Android Permissions & Battery
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "SYSTEM PERMISSIONS",
+                style = SteadyTypeTokens.SectionHeader
+            )
+        }
+
+        item {
+            PermissionRow(
+                title = "Usage Access",
+                subtitle = "Detects when a blocked app opens",
+                granted = state.permissions.usageStats,
+                onClick = { context.startActivity(PermissionUtils.usageAccessIntent(context)) }
+            )
+        }
+
+        item {
+            PermissionRow(
+                title = "Display Over Other Apps",
+                subtitle = "Shows the full-screen Malayalam Roast overlay",
+                granted = state.permissions.overlay,
+                onClick = { context.startActivity(PermissionUtils.overlayPermissionIntent(context)) }
+            )
+        }
+
+        item {
+            PermissionRow(
+                title = "Notifications",
+                subtitle = "Keeps Focus Guard running reliably",
+                granted = state.permissions.notifications,
+                onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !state.permissions.notifications) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        context.startActivity(PermissionUtils.appNotificationSettingsIntent(context))
+                    }
+                }
+            )
+        }
+
+        item {
+            PermissionRow(
+                title = "Unrestricted Battery",
+                subtitle = "Prevents Android from killing the blocker service",
+                granted = state.permissions.batteryOptimizationIgnored,
+                onClick = { context.startActivity(PermissionUtils.batteryOptimizationIntent(context)) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ImportBucketButton(
+    label: String,
+    accentColor: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(SteadyColors.SurfaceElevated)
+            .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Add,
+            contentDescription = null,
+            tint = accentColor,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.size(6.dp))
+        Text(
+            text = label,
+            style = SteadyTypeTokens.Caption.copy(color = accentColor)
+        )
+    }
+}
+
+@Composable
+private fun SoundClipRow(
+    clip: SoundClip,
+    isPlaying: Boolean,
+    onTogglePlay: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val badgeColor = if (clip.bucket == SoundBucket.EXPLICIT) {
+        SteadyColors.SemanticRoastRed
+    } else {
+        SteadyColors.AccentMint
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(SteadyColors.SurfaceElevated)
+            .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+            .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = clip.displayName,
+                style = SteadyTypeTokens.RowTitle,
+                maxLines = 1
+            )
+            Text(
+                text = clip.bucket.name,
+                style = SteadyTypeTokens.Caption.copy(color = badgeColor)
+            )
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onTogglePlay) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                    contentDescription = if (isPlaying) "Stop" else "Preview",
+                    tint = SteadyColors.TextPrimary
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = "Delete",
+                    tint = SteadyColors.TextMuted
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionRow(
+    title: String,
+    subtitle: String,
+    granted: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(SteadyColors.SurfaceElevated)
+            .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(16.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = title,
+                style = SteadyTypeTokens.RowTitle
+            )
+            Text(
+                text = subtitle,
+                style = SteadyTypeTokens.Caption
+            )
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    if (granted) SteadyColors.AccentMint.copy(alpha = 0.14f)
+                    else SteadyColors.SemanticRoastRed.copy(alpha = 0.14f)
+                )
+                .padding(horizontal = 10.dp, vertical = 5.dp)
+        ) {
+            Text(
+                text = if (granted) "Granted" else "Setup",
+                style = SteadyTypeTokens.Caption.copy(
+                    color = if (granted) SteadyColors.AccentMint else SteadyColors.SemanticRoastRed
+                )
+            )
+        }
+    }
+}
