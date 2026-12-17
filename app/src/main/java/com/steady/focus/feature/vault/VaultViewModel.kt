@@ -9,8 +9,11 @@ import com.steady.focus.core.audio.MemeSoundManager
 import com.steady.focus.core.data.SoundBucket
 import com.steady.focus.core.data.SoundClip
 import com.steady.focus.core.data.SteadyPreferences
+import com.steady.focus.core.data.WhitelistedChannel
+import com.steady.focus.core.data.WhitelistedPlaylist
 import com.steady.focus.feature.blocker.PermissionStatus
 import com.steady.focus.feature.blocker.PermissionUtils
+import com.steady.focus.feature.study.StudyTubeRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +33,9 @@ data class VaultUiState(
     val isLoadingApps: Boolean = false,
     val strictModeEnabled: Boolean = false,
     val soundClips: List<SoundClip> = emptyList(),
+    val whitelistedChannels: List<WhitelistedChannel> = emptyList(),
+    val whitelistedPlaylists: List<WhitelistedPlaylist> = emptyList(),
+    val isResolvingStudySource: Boolean = false,
     val headphonesConnected: Boolean = false,
     val playingClipId: String? = null,
     val permissions: PermissionStatus = PermissionStatus(),
@@ -57,7 +63,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         blockedPackages = state.blockedPackages,
                         strictModeEnabled = state.strictModeEnabled,
-                        soundClips = state.soundClips
+                        soundClips = state.soundClips,
+                        whitelistedChannels = state.whitelistedChannels,
+                        whitelistedPlaylists = state.whitelistedPlaylists
                     )
                 }
             }
@@ -154,6 +162,70 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             soundManager.deleteClip(clip)
             preferences.removeSoundClip(clip.id)
+        }
+    }
+
+    fun addWhitelistedChannel(input: String, onSuccess: () -> Unit = {}) {
+        if (input.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isResolvingStudySource = true, statusMessage = null) }
+            StudyTubeRepository.resolveChannel(input)
+                .onSuccess { channel ->
+                    preferences.addWhitelistedChannel(channel)
+                    _uiState.update {
+                        it.copy(
+                            isResolvingStudySource = false,
+                            statusMessage = "Whitelisted channel: ${channel.name}"
+                        )
+                    }
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isResolvingStudySource = false,
+                            statusMessage = err.message ?: "Failed to resolve channel."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun removeWhitelistedChannel(channelId: String) {
+        viewModelScope.launch {
+            preferences.removeWhitelistedChannel(channelId)
+        }
+    }
+
+    fun addWhitelistedPlaylist(url: String, subject: String, onSuccess: () -> Unit = {}) {
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isResolvingStudySource = true, statusMessage = null) }
+            StudyTubeRepository.resolvePlaylist(url, subject)
+                .onSuccess { playlist ->
+                    preferences.addWhitelistedPlaylist(playlist)
+                    _uiState.update {
+                        it.copy(
+                            isResolvingStudySource = false,
+                            statusMessage = "Whitelisted playlist: ${playlist.title}"
+                        )
+                    }
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isResolvingStudySource = false,
+                            statusMessage = err.message ?: "Failed to resolve playlist."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun removeWhitelistedPlaylist(playlistId: String) {
+        viewModelScope.launch {
+            preferences.removeWhitelistedPlaylist(playlistId)
         }
     }
 

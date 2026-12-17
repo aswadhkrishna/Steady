@@ -51,9 +51,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.steady.focus.core.data.SoundBucket
 import com.steady.focus.core.data.SoundClip
+import com.steady.focus.core.data.WhitelistedChannel
+import com.steady.focus.core.data.WhitelistedPlaylist
 import com.steady.focus.core.design.SteadyColors
 import com.steady.focus.core.design.SteadyTypeTokens
 import com.steady.focus.feature.blocker.PermissionUtils
+import com.steady.focus.feature.study.AddWhitelistDialog
 
 @Composable
 fun VaultScreen(
@@ -63,6 +66,7 @@ fun VaultScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     var showAppPicker by remember { mutableStateOf(false) }
+    var showAddStudySource by remember { mutableStateOf(false) }
     var pendingBucket by remember { mutableStateOf(SoundBucket.CLEAN) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -90,6 +94,23 @@ fun VaultScreen(
             isLoading = state.isLoadingApps,
             onTogglePackage = viewModel::toggleBlockedPackage,
             onDismiss = { showAppPicker = false }
+        )
+    }
+
+    if (showAddStudySource) {
+        AddWhitelistDialog(
+            isResolving = state.isResolvingStudySource,
+            errorMessage = state.statusMessage,
+            onAddChannel = { input ->
+                viewModel.addWhitelistedChannel(input) { showAddStudySource = false }
+            },
+            onAddPlaylist = { url, subject ->
+                viewModel.addWhitelistedPlaylist(url, subject) { showAddStudySource = false }
+            },
+            onDismiss = {
+                viewModel.clearStatusMessage()
+                showAddStudySource = false
+            }
         )
     }
 
@@ -319,7 +340,51 @@ fun VaultScreen(
             }
         }
 
-        // Section 4: Android Permissions & Battery
+        // Section 4: Study Tube Whitelist
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "STUDY TUBE WHITELIST",
+                style = SteadyTypeTokens.SectionHeader
+            )
+        }
+
+        item {
+            ImportBucketButton(
+                label = "Add Channel or Playlist",
+                accentColor = SteadyColors.AccentMint,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    viewModel.clearStatusMessage()
+                    showAddStudySource = true
+                }
+            )
+        }
+
+        if (state.whitelistedChannels.isEmpty() && state.whitelistedPlaylists.isEmpty()) {
+            item {
+                Text(
+                    text = "No Study Tube channels or playlists whitelisted yet.",
+                    style = SteadyTypeTokens.Caption,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+            }
+        } else {
+            items(state.whitelistedChannels, key = { "ch_${it.id}" }) { channel ->
+                WhitelistChannelRow(
+                    channel = channel,
+                    onDelete = { viewModel.removeWhitelistedChannel(channel.id) }
+                )
+            }
+            items(state.whitelistedPlaylists, key = { "pl_${it.id}" }) { playlist ->
+                WhitelistPlaylistRow(
+                    playlist = playlist,
+                    onDelete = { viewModel.removeWhitelistedPlaylist(playlist.id) }
+                )
+            }
+        }
+
+        // Section 5: Android Permissions & Battery
         item {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -499,6 +564,80 @@ private fun PermissionRow(
                 style = SteadyTypeTokens.Caption.copy(
                     color = if (granted) SteadyColors.AccentMint else SteadyColors.SemanticRoastRed
                 )
+            )
+        }
+    }
+}
+
+@Composable
+private fun WhitelistChannelRow(
+    channel: WhitelistedChannel,
+    onDelete: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(SteadyColors.SurfaceElevated)
+            .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+            .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = channel.name,
+                style = SteadyTypeTokens.RowTitle,
+                maxLines = 1
+            )
+            Text(
+                text = "Channel · ${channel.id}",
+                style = SteadyTypeTokens.Caption.copy(color = SteadyColors.AccentMint),
+                maxLines = 1
+            )
+        }
+        IconButton(onClick = onDelete) {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = "Remove Channel",
+                tint = SteadyColors.TextMuted
+            )
+        }
+    }
+}
+
+@Composable
+private fun WhitelistPlaylistRow(
+    playlist: WhitelistedPlaylist,
+    onDelete: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(SteadyColors.SurfaceElevated)
+            .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+            .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = playlist.title,
+                style = SteadyTypeTokens.RowTitle,
+                maxLines = 1
+            )
+            Text(
+                text = "Playlist · ${playlist.subject}",
+                style = SteadyTypeTokens.Caption.copy(color = SteadyColors.AccentMint),
+                maxLines = 1
+            )
+        }
+        IconButton(onClick = onDelete) {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = "Remove Playlist",
+                tint = SteadyColors.TextMuted
             )
         }
     }

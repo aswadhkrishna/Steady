@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,16 +23,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.steady.focus.core.design.SteadyColors
 import com.steady.focus.core.design.SteadyTypeTokens
-
-@Composable
-fun StudyPlaceholderScreen() {
-    PhasePlaceholder(
-        title = "Study",
-        subtitle = "Ad-Free Study Tube — Phase 2",
-        description = "Distraction-free lecture player with zero algorithmic feeds or Shorts.",
-        icon = Icons.Outlined.PlayCircle
-    )
-}
 
 @Composable
 fun TutorPlaceholderScreen() {

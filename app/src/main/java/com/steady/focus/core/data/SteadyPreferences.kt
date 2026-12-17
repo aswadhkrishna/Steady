@@ -38,7 +38,9 @@ data class SteadyState(
     val strictModeEnabled: Boolean = false,
     val sessionEndTimeMillis: Long = 0L,
     val selectedDurationMinutes: Int = 25,
-    val soundClips: List<SoundClip> = emptyList()
+    val soundClips: List<SoundClip> = emptyList(),
+    val whitelistedChannels: List<WhitelistedChannel> = emptyList(),
+    val whitelistedPlaylists: List<WhitelistedPlaylist> = emptyList()
 ) {
     val isSessionActive: Boolean
         get() = sessionEndTimeMillis > System.currentTimeMillis()
@@ -57,23 +59,23 @@ class SteadyPreferences(private val context: Context) {
         val SESSION_END_MILLIS = longPreferencesKey("session_end_millis")
         val SELECTED_DURATION_MIN = intPreferencesKey("selected_duration_minutes")
         val SOUND_CLIPS_JSON = stringPreferencesKey("sound_clips_json")
+        val WHITELISTED_CHANNELS_JSON = stringPreferencesKey("whitelisted_channels_json")
+        val WHITELISTED_PLAYLISTS_JSON = stringPreferencesKey("whitelisted_playlists_json")
     }
 
     val stateFlow: Flow<SteadyState> = context.dataStore.data.map { prefs ->
-        val clipsJson = prefs[Keys.SOUND_CLIPS_JSON].orEmpty()
-        val clips = if (clipsJson.isBlank()) {
-            emptyList()
-        } else {
-            runCatching { json.decodeFromString<List<SoundClip>>(clipsJson) }
-                .getOrDefault(emptyList())
-        }
+        val clips = decodeList<SoundClip>(prefs[Keys.SOUND_CLIPS_JSON])
+        val channels = decodeList<WhitelistedChannel>(prefs[Keys.WHITELISTED_CHANNELS_JSON])
+        val playlists = decodeList<WhitelistedPlaylist>(prefs[Keys.WHITELISTED_PLAYLISTS_JSON])
 
         SteadyState(
             blockedPackages = prefs[Keys.BLOCKED_PACKAGES] ?: emptySet(),
             strictModeEnabled = prefs[Keys.STRICT_MODE] ?: false,
             sessionEndTimeMillis = prefs[Keys.SESSION_END_MILLIS] ?: 0L,
             selectedDurationMinutes = prefs[Keys.SELECTED_DURATION_MIN] ?: 25,
-            soundClips = clips
+            soundClips = clips,
+            whitelistedChannels = channels,
+            whitelistedPlaylists = playlists
         )
     }
 
@@ -120,21 +122,51 @@ class SteadyPreferences(private val context: Context) {
 
     suspend fun addSoundClip(clip: SoundClip) {
         context.dataStore.edit { prefs ->
-            val existing = decodeClips(prefs[Keys.SOUND_CLIPS_JSON])
+            val existing = decodeList<SoundClip>(prefs[Keys.SOUND_CLIPS_JSON])
             prefs[Keys.SOUND_CLIPS_JSON] = json.encodeToString(existing + clip)
         }
     }
 
     suspend fun removeSoundClip(clipId: String) {
         context.dataStore.edit { prefs ->
-            val existing = decodeClips(prefs[Keys.SOUND_CLIPS_JSON])
+            val existing = decodeList<SoundClip>(prefs[Keys.SOUND_CLIPS_JSON])
             prefs[Keys.SOUND_CLIPS_JSON] = json.encodeToString(existing.filterNot { it.id == clipId })
         }
     }
 
-    private fun decodeClips(raw: String?): List<SoundClip> {
+    suspend fun addWhitelistedChannel(channel: WhitelistedChannel) {
+        context.dataStore.edit { prefs ->
+            val existing = decodeList<WhitelistedChannel>(prefs[Keys.WHITELISTED_CHANNELS_JSON])
+            val updated = existing.filterNot { it.id == channel.id } + channel
+            prefs[Keys.WHITELISTED_CHANNELS_JSON] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeWhitelistedChannel(channelId: String) {
+        context.dataStore.edit { prefs ->
+            val existing = decodeList<WhitelistedChannel>(prefs[Keys.WHITELISTED_CHANNELS_JSON])
+            prefs[Keys.WHITELISTED_CHANNELS_JSON] = json.encodeToString(existing.filterNot { it.id == channelId })
+        }
+    }
+
+    suspend fun addWhitelistedPlaylist(playlist: WhitelistedPlaylist) {
+        context.dataStore.edit { prefs ->
+            val existing = decodeList<WhitelistedPlaylist>(prefs[Keys.WHITELISTED_PLAYLISTS_JSON])
+            val updated = existing.filterNot { it.id == playlist.id } + playlist
+            prefs[Keys.WHITELISTED_PLAYLISTS_JSON] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeWhitelistedPlaylist(playlistId: String) {
+        context.dataStore.edit { prefs ->
+            val existing = decodeList<WhitelistedPlaylist>(prefs[Keys.WHITELISTED_PLAYLISTS_JSON])
+            prefs[Keys.WHITELISTED_PLAYLISTS_JSON] = json.encodeToString(existing.filterNot { it.id == playlistId })
+        }
+    }
+
+    private inline fun <reified T> decodeList(raw: String?): List<T> {
         if (raw.isNullOrBlank()) return emptyList()
-        return runCatching { json.decodeFromString<List<SoundClip>>(raw) }
+        return runCatching { json.decodeFromString<List<T>>(raw) }
             .getOrDefault(emptyList())
     }
 }

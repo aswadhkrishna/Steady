@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer Signal Mint focus ring (broken arc for modern precision look) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M54,28 A26,26 0 1,1 28,54"
+        android:strokeWidth="4.5"
+        android:strokeColor="#2EC486"
+        android:strokeLineCap="round" />
+    <!-- Secondary subtle arc -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M29.6,45.2 A26,26 0 0,1 45.2,29.6"
+        android:strokeWidth="4.5"
+        android:strokeColor="#3A2EC486"
+        android:strokeLineCap="round" />
+    <!-- Center play/focus prism -->
+    <path
+        android:fillColor="#F2F4F8"
+        android:pathData="M47,43.5 L66.5,54 L47,64.5 Z" />
+    <!-- Mint accent dot at top-left gap -->
+    <path
+        android:fillColor="#2EC486"
+        android:pathData="M34.5,34.5m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" />
+</vector>

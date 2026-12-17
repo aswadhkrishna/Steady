@@ -23,8 +23,8 @@ import com.steady.focus.core.design.SteadyColors
 import com.steady.focus.core.design.SteadyDestination
 import com.steady.focus.core.design.SteadyTheme
 import com.steady.focus.feature.focus.FocusScreen
-import com.steady.focus.feature.placeholders.StudyPlaceholderScreen
 import com.steady.focus.feature.placeholders.TutorPlaceholderScreen
+import com.steady.focus.feature.study.StudyScreen
 import com.steady.focus.feature.vault.VaultScreen
 
 class MainActivity : ComponentActivity() {
@@ -74,7 +74,7 @@ private fun SteadyRoot() {
                 )
             }
             composable(SteadyDestination.Study.route) {
-                StudyPlaceholderScreen()
+                StudyScreen()
             }
             composable(SteadyDestination.Tutor.route) {
                 TutorPlaceholderScreen()
