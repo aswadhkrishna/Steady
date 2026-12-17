@@ -58,6 +58,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.steady.focus.core.data.AppLockMode
 import com.steady.focus.core.data.SoundBucket
 import com.steady.focus.core.data.SoundClip
 import com.steady.focus.core.data.WhitelistedChannel
@@ -220,13 +221,131 @@ fun VaultScreen(
             }
         }
 
-        // Section 2: Strict Mode
+        // Section 2: App Lock & Session Protection
         item {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "SESSION PROTECTION",
+                text = "APP LOCK & GUARD",
                 style = SteadyTypeTokens.SectionHeader
             )
+        }
+
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SteadyColors.SurfaceElevated)
+                    .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column {
+                    Text(
+                        text = "App Lock Mode",
+                        style = SteadyTypeTokens.RowTitle
+                    )
+                    Text(
+                        text = if (state.appLockMode == AppLockMode.QUIZ_PASSWORD) {
+                            "One-Word Q&A Password · Wrong answer triggers 10x imposition"
+                        } else {
+                            "Hard Block · Instant Malayalam roast with no unlock"
+                        },
+                        style = SteadyTypeTokens.Caption
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppLockModeChip(
+                        label = "Q&A Password",
+                        selected = state.appLockMode == AppLockMode.QUIZ_PASSWORD,
+                        onClick = { viewModel.setAppLockMode(AppLockMode.QUIZ_PASSWORD) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    AppLockModeChip(
+                        label = "Hard Block",
+                        selected = state.appLockMode == AppLockMode.HARD_BLOCK,
+                        onClick = { viewModel.setAppLockMode(AppLockMode.HARD_BLOCK) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (state.appLockMode == AppLockMode.QUIZ_PASSWORD) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Unlock Pass Duration",
+                            style = SteadyTypeTokens.Body.copy(color = SteadyColors.TextMuted)
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(5, 10, 15).forEach { mins ->
+                                val selected = state.unlockGraceMinutes == mins
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (selected) SteadyColors.AccentMint else SteadyColors.BgPrimary
+                                        )
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (selected) SteadyColors.AccentMint else SteadyColors.BorderHairline,
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable { viewModel.setUnlockGraceMinutes(mins) }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "${mins}m",
+                                        style = SteadyTypeTokens.MetricMono.copy(
+                                            color = if (selected) SteadyColors.BgPrimary else SteadyColors.TextPrimary
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SteadyColors.SurfaceElevated)
+                    .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Always Guard Selected Apps",
+                        style = SteadyTypeTokens.RowTitle
+                    )
+                    Text(
+                        text = "Keep Q&A Password protection active even outside Focus Sessions",
+                        style = SteadyTypeTokens.Caption
+                    )
+                }
+                Switch(
+                    checked = state.alwaysGuardApps,
+                    onCheckedChange = viewModel::setAlwaysGuardApps,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = SteadyColors.BgPrimary,
+                        checkedTrackColor = SteadyColors.AccentMint,
+                        uncheckedThumbColor = SteadyColors.TextMuted,
+                        uncheckedTrackColor = SteadyColors.BgPrimary
+                    )
+                )
+            }
         }
 
         item {
@@ -246,7 +365,7 @@ fun VaultScreen(
                         style = SteadyTypeTokens.RowTitle
                     )
                     Text(
-                        text = "Requires anti-cheat confirmation before ending a session early",
+                        text = "Forces Hard Block during Focus Sessions & requires confirmation to stop early",
                         style = SteadyTypeTokens.Caption
                     )
                 }
@@ -834,5 +953,36 @@ private fun WhitelistPlaylistRow(
                 tint = SteadyColors.TextMuted
             )
         }
+    }
+}
+
+@Composable
+private fun AppLockModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (selected) SteadyColors.AccentMint.copy(alpha = 0.16f) else SteadyColors.BgPrimary
+            )
+            .border(
+                width = 1.dp,
+                color = if (selected) SteadyColors.AccentMint else SteadyColors.BorderHairline,
+                shape = RoundedCornerShape(12.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = SteadyTypeTokens.Caption.copy(
+                color = if (selected) SteadyColors.AccentMint else SteadyColors.TextMuted
+            )
+        )
     }
 }

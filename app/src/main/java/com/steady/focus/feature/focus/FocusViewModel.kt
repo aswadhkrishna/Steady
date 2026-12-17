@@ -40,6 +40,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private var sessionEndMillis: Long = 0L
     private var breakGateEnabled: Boolean = true
     private var aiConfigured: Boolean = false
+    private var alwaysGuardApps: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -47,6 +48,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                 sessionEndMillis = state.sessionEndTimeMillis
                 breakGateEnabled = state.breakGateEnabled
                 aiConfigured = state.isAiConfigured
+                alwaysGuardApps = state.alwaysGuardApps
                 val now = System.currentTimeMillis()
                 val active = sessionEndMillis > now
                 val remaining = if (active) {
@@ -75,7 +77,9 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                     val now = System.currentTimeMillis()
                     if (now >= end) {
                         preferences.stopSession()
-                        AppMonitorService.stop(context)
+                        if (!alwaysGuardApps) {
+                            AppMonitorService.stop(context)
+                        }
                         if (breakGateEnabled && aiConfigured) {
                             BreakGateQuizActivity.launchIfNeeded(context, end)
                         }
@@ -138,7 +142,9 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private fun stopSessionNow() {
         viewModelScope.launch {
             preferences.stopSession()
-            AppMonitorService.stop(context)
+            if (!alwaysGuardApps) {
+                AppMonitorService.stop(context)
+            }
         }
     }
 }

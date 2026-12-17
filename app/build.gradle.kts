@@ -10,7 +10,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.steady.focus"
+        applicationId = "com.stady.focus"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

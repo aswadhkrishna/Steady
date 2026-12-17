@@ -15,6 +15,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.steady.focus.MainActivity
+import com.steady.focus.core.data.AppLockMode
 import com.steady.focus.core.data.SteadyPreferences
 import com.steady.focus.core.data.SteadyState
 import com.steady.focus.feature.tutor.ui.BreakGateQuizActivity
@@ -91,22 +92,49 @@ class AppMonitorService : Service() {
                     if (state.breakGateEnabled && state.isAiConfigured) {
                         BreakGateQuizActivity.launchIfNeeded(this@AppMonitorService, finishedEndMillis)
                     }
-                    stopSelf()
-                    break
+                    if (!state.alwaysGuardApps) {
+                        stopSelf()
+                        break
+                    }
                 }
 
-                if (state.isSessionActive && PermissionUtils.hasUsageStatsPermission(this@AppMonitorService)) {
+                if (state.temporaryUnlocks.values.any { it <= now }) {
+                    preferences.clearExpiredUnlocks(now)
+                }
+
+                val shouldGuard = (state.isSessionActive || state.alwaysGuardApps) &&
+                    state.blockedPackages.isNotEmpty()
+
+                if (shouldGuard && PermissionUtils.hasUsageStatsPermission(this@AppMonitorService)) {
                     val fgPkg = queryForegroundPackage(now)
                     if (fgPkg != null &&
                         fgPkg != packageName &&
                         fgPkg in state.blockedPackages
                     ) {
-                        val shouldTrigger = fgPkg != lastRoastPackage ||
-                            (now - lastRoastTimeMillis) > ROAST_COOLDOWN_MS
-                        if (shouldTrigger) {
-                            lastRoastPackage = fgPkg
-                            lastRoastTimeMillis = now
-                            launchRoastOverlay(fgPkg, state.sessionEndTimeMillis - now)
+                        val effectiveMode = if (state.isSessionActive && state.strictModeEnabled) {
+                            AppLockMode.HARD_BLOCK
+                        } else {
+                            state.appLockMode
+                        }
+
+                        val isUnlocked = effectiveMode == AppLockMode.QUIZ_PASSWORD &&
+                            state.isTemporarilyUnlocked(fgPkg, now)
+
+                        if (isUnlocked) {
+                            lastRoastPackage = null
+                        } else {
+                            val shouldTrigger = fgPkg != lastRoastPackage ||
+                                (now - lastRoastTimeMillis) > ROAST_COOLDOWN_MS
+                            if (shouldTrigger) {
+                                lastRoastPackage = fgPkg
+                                lastRoastTimeMillis = now
+                                val remaining = if (state.isSessionActive) {
+                                    (state.sessionEndTimeMillis - now).coerceAtLeast(0L)
+                                } else {
+                                    0L
+                                }
+                                launchRoastOverlay(fgPkg, remaining, effectiveMode)
+                            }
                         }
                     } else if (fgPkg != null && fgPkg !in state.blockedPackages) {
                         lastRoastPackage = null
@@ -142,7 +170,11 @@ class AppMonitorService : Service() {
         return latestPkg
     }
 
-    private fun launchRoastOverlay(blockedPkg: String, remainingMillis: Long) {
+    private fun launchRoastOverlay(
+        blockedPkg: String,
+        remainingMillis: Long,
+        lockMode: AppLockMode
+    ) {
         val intent = Intent(this, RoastActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -151,6 +183,7 @@ class AppMonitorService : Service() {
             )
             putExtra(RoastActivity.EXTRA_BLOCKED_PACKAGE, blockedPkg)
             putExtra(RoastActivity.EXTRA_REMAINING_MILLIS, remainingMillis.coerceAtLeast(0L))
+            putExtra(RoastActivity.EXTRA_LOCK_MODE, lockMode.name)
         }
         startActivity(intent)
     }

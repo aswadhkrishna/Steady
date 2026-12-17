@@ -1,5 +1,6 @@
 package com.steady.focus.feature.tutor.data
 
+import com.steady.focus.feature.blocker.OneWordQuestion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -165,6 +166,82 @@ object ByokLlmClient {
 
             parseQuizPayload(raw, cleanTopic)
         }
+    }
+
+    suspend fun generateOneWordQuestion(
+        provider: AiProvider,
+        apiKey: String,
+        model: String,
+        topic: String,
+        excludeQuestions: Set<String> = emptySet()
+    ): Result<OneWordQuestion> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmedKey = apiKey.trim()
+            require(trimmedKey.isNotEmpty()) { "Configure your API key in Vault first." }
+            val cleanTopic = topic.trim().ifEmpty { "General Science and Study Basics" }
+            val resolvedModel = model.trim().ifEmpty { provider.defaultModel }
+
+            val avoidClause = if (excludeQuestions.isNotEmpty()) {
+                "\n- Do NOT repeat any of these previously asked questions: ${excludeQuestions.joinToString(" | ")}"
+            } else {
+                ""
+            }
+
+            val systemPrompt = """
+                You generate strict JSON one-word recall password questions for students trying to unlock a distracting app.
+                Return ONLY a valid JSON object matching this exact schema:
+                {
+                  "question": "A crisp question whose answer is 1 word (or a short symbol/number)",
+                  "answer": "SingleWordAnswer",
+                  "acceptedAnswers": ["lowercase or alternate 1-word spelling"],
+                  "memorizeLine": "1 concise sentence explaining the concept to memorize",
+                  "roastLine": "A short, witty Malayalam/Manglish roast line (in Latin script) teasing the student if they get it wrong"
+                }
+                Rules:
+                - The answer MUST be a single word, formula token, or number (no long sentences).
+                - Keep the question clear, conceptual, and directly about the topic.
+                - roastLine MUST be funny Manglish (e.g., "Entha bro ithu, basics polum ariyille?").$avoidClause
+                - Do NOT include markdown fences or extra text outside the JSON object.
+            """.trimIndent()
+
+            val raw = executeCompletion(
+                provider = provider,
+                apiKey = trimmedKey,
+                model = resolvedModel,
+                systemPrompt = systemPrompt,
+                messages = listOf(
+                    ChatMessage(
+                        id = "oneword_req",
+                        role = ChatRole.USER,
+                        content = "Create 1 one-word recall question on: $cleanTopic",
+                        timestampMillis = System.currentTimeMillis()
+                    )
+                ),
+                jsonMode = true,
+                temperature = 0.45
+            )
+
+            parseOneWordQuestion(raw)
+        }
+    }
+
+    private fun parseOneWordQuestion(raw: String): OneWordQuestion {
+        val cleaned = extractJsonObject(raw)
+        val parsed = json.decodeFromString<OneWordQuestion>(cleaned)
+        require(parsed.question.isNotBlank() && parsed.answer.isNotBlank()) {
+            "Invalid one-word question returned by model."
+        }
+        return parsed.copy(
+            question = parsed.question.trim(),
+            answer = parsed.answer.trim(),
+            acceptedAnswers = parsed.acceptedAnswers.map { it.trim() }.filter { it.isNotEmpty() },
+            memorizeLine = parsed.memorizeLine.trim().ifEmpty {
+                "Key fact: ${parsed.answer.trim()} is the answer to \"${parsed.question.trim()}\"."
+            },
+            roastLine = parsed.roastLine.trim().ifEmpty {
+                "Entha bro, ithu polum thettiyaalo? Onnukoodi ezhuthi padikk!"
+            }
+        )
     }
 
     private fun parseQuizPayload(raw: String, fallbackTopic: String): QuizPayload {

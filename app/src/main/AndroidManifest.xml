@@ -43,8 +43,9 @@
             android:launchMode="singleTask"
             android:noHistory="true"
             android:showWhenLocked="true"
-            android:taskAffinity="com.steady.focus.roast"
-            android:turnScreenOn="true" />
+            android:taskAffinity="com.stady.focus.roast"
+            android:turnScreenOn="true"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".feature.study.StudyPlayerActivity"

@@ -13,6 +13,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.steady.focus.feature.tutor.data.AiProvider
 import com.steady.focus.feature.tutor.data.ChatMessage
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -24,6 +25,12 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 enum class SoundBucket {
     CLEAN,
     EXPLICIT
+}
+
+@Serializable
+enum class AppLockMode {
+    QUIZ_PASSWORD,
+    HARD_BLOCK
 }
 
 @Serializable
@@ -48,13 +55,21 @@ data class SteadyState(
     val aiModel: String = AiProvider.GEMINI.defaultModel,
     val breakGateEnabled: Boolean = true,
     val currentStudyTopic: String = "",
-    val chatHistory: List<ChatMessage> = emptyList()
+    val chatHistory: List<ChatMessage> = emptyList(),
+    val appLockMode: AppLockMode = AppLockMode.QUIZ_PASSWORD,
+    val alwaysGuardApps: Boolean = false,
+    val unlockGraceMinutes: Int = 10,
+    val temporaryUnlocks: Map<String, Long> = emptyMap()
 ) {
     val isSessionActive: Boolean
         get() = sessionEndTimeMillis > System.currentTimeMillis()
 
     val isAiConfigured: Boolean
         get() = aiApiKey.isNotBlank()
+
+    fun isTemporarilyUnlocked(packageName: String, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        return (temporaryUnlocks[packageName] ?: 0L) > nowMillis
+    }
 }
 
 class SteadyPreferences(private val context: Context) {
@@ -78,6 +93,10 @@ class SteadyPreferences(private val context: Context) {
         val BREAK_GATE_ENABLED = booleanPreferencesKey("break_gate_enabled")
         val CURRENT_STUDY_TOPIC = stringPreferencesKey("current_study_topic")
         val CHAT_HISTORY_JSON = stringPreferencesKey("chat_history_json")
+        val APP_LOCK_MODE = stringPreferencesKey("app_lock_mode")
+        val ALWAYS_GUARD_APPS = booleanPreferencesKey("always_guard_apps")
+        val UNLOCK_GRACE_MINUTES = intPreferencesKey("unlock_grace_minutes")
+        val TEMPORARY_UNLOCKS_JSON = stringPreferencesKey("temporary_unlocks_json")
     }
 
     val stateFlow: Flow<SteadyState> = context.dataStore.data.map { prefs ->
@@ -88,6 +107,9 @@ class SteadyPreferences(private val context: Context) {
         val provider = AiProvider.entries.firstOrNull { it.name == providerName } ?: AiProvider.GEMINI
         val savedModel = prefs[Keys.AI_MODEL]?.takeIf { it.isNotBlank() } ?: provider.defaultModel
         val chatMessages = decodeList<ChatMessage>(prefs[Keys.CHAT_HISTORY_JSON])
+        val lockModeName = prefs[Keys.APP_LOCK_MODE]
+        val lockMode = AppLockMode.entries.firstOrNull { it.name == lockModeName } ?: AppLockMode.QUIZ_PASSWORD
+        val unlocks = decodeMap(prefs[Keys.TEMPORARY_UNLOCKS_JSON])
 
         SteadyState(
             blockedPackages = prefs[Keys.BLOCKED_PACKAGES] ?: emptySet(),
@@ -102,7 +124,11 @@ class SteadyPreferences(private val context: Context) {
             aiModel = savedModel,
             breakGateEnabled = prefs[Keys.BREAK_GATE_ENABLED] ?: true,
             currentStudyTopic = prefs[Keys.CURRENT_STUDY_TOPIC].orEmpty(),
-            chatHistory = chatMessages
+            chatHistory = chatMessages,
+            appLockMode = lockMode,
+            alwaysGuardApps = prefs[Keys.ALWAYS_GUARD_APPS] ?: false,
+            unlockGraceMinutes = (prefs[Keys.UNLOCK_GRACE_MINUTES] ?: 10).coerceIn(1, 60),
+            temporaryUnlocks = unlocks
         )
     }
 
@@ -227,6 +253,58 @@ class SteadyPreferences(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[Keys.CHAT_HISTORY_JSON] = "[]"
         }
+    }
+
+    suspend fun setAppLockMode(mode: AppLockMode) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.APP_LOCK_MODE] = mode.name
+        }
+    }
+
+    suspend fun setAlwaysGuardApps(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ALWAYS_GUARD_APPS] = enabled
+        }
+    }
+
+    suspend fun setUnlockGraceMinutes(minutes: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.UNLOCK_GRACE_MINUTES] = minutes.coerceIn(1, 60)
+        }
+    }
+
+    suspend fun grantTemporaryUnlock(packageName: String, durationMinutes: Int) {
+        val now = System.currentTimeMillis()
+        val expiry = now + durationMinutes.coerceAtLeast(1) * 60_000L
+        context.dataStore.edit { prefs ->
+            val current = decodeMap(prefs[Keys.TEMPORARY_UNLOCKS_JSON])
+                .filterValues { it > now }
+                .toMutableMap()
+            current[packageName] = expiry
+            prefs[Keys.TEMPORARY_UNLOCKS_JSON] = json.encodeToString(current)
+        }
+    }
+
+    suspend fun clearExpiredUnlocks(nowMillis: Long = System.currentTimeMillis()) {
+        context.dataStore.edit { prefs ->
+            val current = decodeMap(prefs[Keys.TEMPORARY_UNLOCKS_JSON])
+            val active = current.filterValues { it > nowMillis }
+            if (active.size != current.size) {
+                prefs[Keys.TEMPORARY_UNLOCKS_JSON] = json.encodeToString(active)
+            }
+        }
+    }
+
+    suspend fun isTemporarilyUnlocked(packageName: String, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val prefs = context.dataStore.data.first()
+        val map = decodeMap(prefs[Keys.TEMPORARY_UNLOCKS_JSON])
+        return (map[packageName] ?: 0L) > nowMillis
+    }
+
+    private fun decodeMap(raw: String?): Map<String, Long> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, Long>>(raw) }
+            .getOrDefault(emptyMap())
     }
 
     private inline fun <reified T> decodeList(raw: String?): List<T> {

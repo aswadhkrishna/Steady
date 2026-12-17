@@ -6,11 +6,13 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.steady.focus.core.audio.MemeSoundManager
+import com.steady.focus.core.data.AppLockMode
 import com.steady.focus.core.data.SoundBucket
 import com.steady.focus.core.data.SoundClip
 import com.steady.focus.core.data.SteadyPreferences
 import com.steady.focus.core.data.WhitelistedChannel
 import com.steady.focus.core.data.WhitelistedPlaylist
+import com.steady.focus.feature.blocker.AppMonitorService
 import com.steady.focus.feature.blocker.PermissionStatus
 import com.steady.focus.feature.blocker.PermissionUtils
 import com.steady.focus.feature.study.StudyTubeRepository
@@ -20,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -34,6 +37,9 @@ data class VaultUiState(
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val isLoadingApps: Boolean = false,
     val strictModeEnabled: Boolean = false,
+    val appLockMode: AppLockMode = AppLockMode.QUIZ_PASSWORD,
+    val alwaysGuardApps: Boolean = false,
+    val unlockGraceMinutes: Int = 10,
     val soundClips: List<SoundClip> = emptyList(),
     val whitelistedChannels: List<WhitelistedChannel> = emptyList(),
     val whitelistedPlaylists: List<WhitelistedPlaylist> = emptyList(),
@@ -74,6 +80,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     val base = current.copy(
                         blockedPackages = state.blockedPackages,
                         strictModeEnabled = state.strictModeEnabled,
+                        appLockMode = state.appLockMode,
+                        alwaysGuardApps = state.alwaysGuardApps,
+                        unlockGraceMinutes = state.unlockGraceMinutes,
                         soundClips = state.soundClips,
                         whitelistedChannels = state.whitelistedChannels,
                         whitelistedPlaylists = state.whitelistedPlaylists,
@@ -135,6 +144,29 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun setStrictMode(enabled: Boolean) {
         viewModelScope.launch {
             preferences.setStrictMode(enabled)
+        }
+    }
+
+    fun setAppLockMode(mode: AppLockMode) {
+        viewModelScope.launch {
+            preferences.setAppLockMode(mode)
+        }
+    }
+
+    fun setAlwaysGuardApps(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setAlwaysGuardApps(enabled)
+            if (enabled) {
+                AppMonitorService.start(context)
+            } else if (!preferences.stateFlow.first().isSessionActive) {
+                AppMonitorService.stop(context)
+            }
+        }
+    }
+
+    fun setUnlockGraceMinutes(minutes: Int) {
+        viewModelScope.launch {
+            preferences.setUnlockGraceMinutes(minutes)
         }
     }
 
