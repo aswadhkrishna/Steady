@@ -14,6 +14,8 @@ import com.steady.focus.core.data.WhitelistedPlaylist
 import com.steady.focus.feature.blocker.PermissionStatus
 import com.steady.focus.feature.blocker.PermissionUtils
 import com.steady.focus.feature.study.StudyTubeRepository
+import com.steady.focus.feature.tutor.data.AiProvider
+import com.steady.focus.feature.tutor.data.ByokLlmClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,7 +41,14 @@ data class VaultUiState(
     val headphonesConnected: Boolean = false,
     val playingClipId: String? = null,
     val permissions: PermissionStatus = PermissionStatus(),
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    val aiProvider: AiProvider = AiProvider.GEMINI,
+    val aiApiKeyInput: String = "",
+    val aiModelInput: String = AiProvider.GEMINI.defaultModel,
+    val breakGateEnabled: Boolean = true,
+    val isTestingAiKey: Boolean = false,
+    val aiKeyStatusText: String? = null,
+    val aiKeyStatusSuccess: Boolean = false
 )
 
 class VaultViewModel(application: Application) : AndroidViewModel(application) {
@@ -56,17 +65,30 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     )
     val uiState: StateFlow<VaultUiState> = _uiState.asStateFlow()
 
+    private var aiFieldsHydrated = false
+
     init {
         viewModelScope.launch {
             preferences.stateFlow.collect { state ->
-                _uiState.update {
-                    it.copy(
+                _uiState.update { current ->
+                    val base = current.copy(
                         blockedPackages = state.blockedPackages,
                         strictModeEnabled = state.strictModeEnabled,
                         soundClips = state.soundClips,
                         whitelistedChannels = state.whitelistedChannels,
-                        whitelistedPlaylists = state.whitelistedPlaylists
+                        whitelistedPlaylists = state.whitelistedPlaylists,
+                        breakGateEnabled = state.breakGateEnabled
                     )
+                    if (!aiFieldsHydrated) {
+                        aiFieldsHydrated = true
+                        base.copy(
+                            aiProvider = state.aiProvider,
+                            aiApiKeyInput = state.aiApiKey,
+                            aiModelInput = state.aiModel
+                        )
+                    } else {
+                        base
+                    }
                 }
             }
         }
@@ -226,6 +248,78 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun removeWhitelistedPlaylist(playlistId: String) {
         viewModelScope.launch {
             preferences.removeWhitelistedPlaylist(playlistId)
+        }
+    }
+
+    fun selectAiProvider(provider: AiProvider) {
+        _uiState.update {
+            it.copy(
+                aiProvider = provider,
+                aiModelInput = provider.defaultModel,
+                aiKeyStatusText = null
+            )
+        }
+    }
+
+    fun updateAiApiKeyInput(key: String) {
+        _uiState.update { it.copy(aiApiKeyInput = key, aiKeyStatusText = null) }
+    }
+
+    fun updateAiModelInput(model: String) {
+        _uiState.update { it.copy(aiModelInput = model) }
+    }
+
+    fun setBreakGateEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setBreakGateEnabled(enabled)
+        }
+    }
+
+    fun saveAndTestAiKey() {
+        val current = _uiState.value
+        val provider = current.aiProvider
+        val key = current.aiApiKeyInput.trim()
+        val model = current.aiModelInput.trim().ifEmpty { provider.defaultModel }
+
+        if (key.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    aiKeyStatusText = "Enter an API key first",
+                    aiKeyStatusSuccess = false
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isTestingAiKey = true,
+                    aiKeyStatusText = "Testing ${provider.displayName}...",
+                    aiKeyStatusSuccess = false
+                )
+            }
+            preferences.setAiConfig(provider, key, model)
+            ByokLlmClient.testKey(provider, key, model)
+                .onSuccess { latencyMs ->
+                    _uiState.update {
+                        it.copy(
+                            isTestingAiKey = false,
+                            aiModelInput = model,
+                            aiKeyStatusText = "Connected · ${latencyMs} ms",
+                            aiKeyStatusSuccess = true
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isTestingAiKey = false,
+                            aiKeyStatusText = err.message ?: "Key validation failed",
+                            aiKeyStatusSuccess = false
+                        )
+                    }
+                }
         }
     }
 

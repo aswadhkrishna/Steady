@@ -29,9 +29,16 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.VolumeOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -44,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -57,6 +66,7 @@ import com.steady.focus.core.design.SteadyColors
 import com.steady.focus.core.design.SteadyTypeTokens
 import com.steady.focus.feature.blocker.PermissionUtils
 import com.steady.focus.feature.study.AddWhitelistDialog
+import com.steady.focus.feature.tutor.data.AiProvider
 
 @Composable
 fun VaultScreen(
@@ -68,6 +78,7 @@ fun VaultScreen(
     var showAppPicker by remember { mutableStateOf(false) }
     var showAddStudySource by remember { mutableStateOf(false) }
     var pendingBucket by remember { mutableStateOf(SoundBucket.CLEAN) }
+    var showApiKey by remember { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshDeviceState()
@@ -384,7 +395,190 @@ fun VaultScreen(
             }
         }
 
-        // Section 5: Android Permissions & Battery
+        // Section 5: AI Tutor & Quiz (BYOK)
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "AI TUTOR & QUIZ (BYOK)",
+                style = SteadyTypeTokens.SectionHeader
+            )
+        }
+
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SteadyColors.SurfaceElevated)
+                    .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AiProvider.entries.forEach { provider ->
+                        val selected = state.aiProvider == provider
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (selected) SteadyColors.AccentMint.copy(alpha = 0.14f)
+                                    else SteadyColors.BgPrimary
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (selected) SteadyColors.AccentMint.copy(alpha = 0.5f)
+                                    else SteadyColors.BorderHairline,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clickable { viewModel.selectAiProvider(provider) }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = provider.displayName,
+                                style = SteadyTypeTokens.RowTitle.copy(
+                                    color = if (selected) SteadyColors.AccentMint else SteadyColors.TextMuted
+                                )
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = state.aiApiKeyInput,
+                    onValueChange = viewModel::updateAiApiKeyInput,
+                    label = {
+                        Text(
+                            text = "${state.aiProvider.displayName} API Key",
+                            style = SteadyTypeTokens.Caption
+                        )
+                    },
+                    singleLine = true,
+                    visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showApiKey = !showApiKey }) {
+                            Icon(
+                                imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = if (showApiKey) "Hide key" else "Show key",
+                                tint = SteadyColors.TextMuted
+                            )
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = SteadyColors.TextPrimary,
+                        unfocusedTextColor = SteadyColors.TextPrimary,
+                        focusedBorderColor = SteadyColors.AccentMint,
+                        unfocusedBorderColor = SteadyColors.BorderHairline,
+                        focusedContainerColor = SteadyColors.BgPrimary,
+                        unfocusedContainerColor = SteadyColors.BgPrimary,
+                        cursorColor = SteadyColors.AccentMint
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = state.aiModelInput,
+                    onValueChange = viewModel::updateAiModelInput,
+                    label = {
+                        Text(
+                            text = "Model ID",
+                            style = SteadyTypeTokens.Caption
+                        )
+                    },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = SteadyColors.TextPrimary,
+                        unfocusedTextColor = SteadyColors.TextPrimary,
+                        focusedBorderColor = SteadyColors.AccentMint,
+                        unfocusedBorderColor = SteadyColors.BorderHairline,
+                        focusedContainerColor = SteadyColors.BgPrimary,
+                        unfocusedContainerColor = SteadyColors.BgPrimary,
+                        cursorColor = SteadyColors.AccentMint
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Button(
+                    onClick = viewModel::saveAndTestAiKey,
+                    enabled = !state.isTestingAiKey,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SteadyColors.AccentMint,
+                        contentColor = SteadyColors.BgPrimary
+                    )
+                ) {
+                    if (state.isTestingAiKey) {
+                        CircularProgressIndicator(
+                            color = SteadyColors.BgPrimary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Text(
+                            text = "Save & Test Key",
+                            style = SteadyTypeTokens.RowTitle.copy(color = SteadyColors.BgPrimary)
+                        )
+                    }
+                }
+
+                if (state.aiKeyStatusText != null) {
+                    val badgeColor = if (state.aiKeyStatusSuccess) {
+                        SteadyColors.AccentMint
+                    } else {
+                        SteadyColors.SemanticRoastRed
+                    }
+                    Text(
+                        text = state.aiKeyStatusText.orEmpty(),
+                        style = SteadyTypeTokens.MetricMono.copy(color = badgeColor)
+                    )
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SteadyColors.SurfaceElevated)
+                    .border(1.dp, SteadyColors.BorderHairline, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Break-Gate Quiz on Session End",
+                        style = SteadyTypeTokens.RowTitle
+                    )
+                    Text(
+                        text = "Requires 2/3 score to unlock break when focus ends",
+                        style = SteadyTypeTokens.Caption
+                    )
+                }
+                Switch(
+                    checked = state.breakGateEnabled,
+                    onCheckedChange = viewModel::setBreakGateEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = SteadyColors.BgPrimary,
+                        checkedTrackColor = SteadyColors.AccentMint,
+                        uncheckedThumbColor = SteadyColors.TextMuted,
+                        uncheckedTrackColor = SteadyColors.BgPrimary
+                    )
+                )
+            }
+        }
+
+        // Section 6: Android Permissions & Battery
         item {
             Spacer(modifier = Modifier.height(4.dp))
             Text(

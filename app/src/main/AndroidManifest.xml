@@ -52,6 +52,12 @@
             android:exported="false"
             android:theme="@style/Theme.Steady" />
 
+        <activity
+            android:name=".feature.tutor.ui.BreakGateQuizActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.Steady" />
+
         <service
             android:name=".feature.blocker.AppMonitorService"
             android:exported="false"

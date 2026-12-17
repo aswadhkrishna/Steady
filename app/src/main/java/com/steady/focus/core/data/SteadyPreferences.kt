@@ -10,6 +10,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.steady.focus.feature.tutor.data.AiProvider
+import com.steady.focus.feature.tutor.data.ChatMessage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
@@ -40,10 +42,19 @@ data class SteadyState(
     val selectedDurationMinutes: Int = 25,
     val soundClips: List<SoundClip> = emptyList(),
     val whitelistedChannels: List<WhitelistedChannel> = emptyList(),
-    val whitelistedPlaylists: List<WhitelistedPlaylist> = emptyList()
+    val whitelistedPlaylists: List<WhitelistedPlaylist> = emptyList(),
+    val aiProvider: AiProvider = AiProvider.GEMINI,
+    val aiApiKey: String = "",
+    val aiModel: String = AiProvider.GEMINI.defaultModel,
+    val breakGateEnabled: Boolean = true,
+    val currentStudyTopic: String = "",
+    val chatHistory: List<ChatMessage> = emptyList()
 ) {
     val isSessionActive: Boolean
         get() = sessionEndTimeMillis > System.currentTimeMillis()
+
+    val isAiConfigured: Boolean
+        get() = aiApiKey.isNotBlank()
 }
 
 class SteadyPreferences(private val context: Context) {
@@ -61,12 +72,22 @@ class SteadyPreferences(private val context: Context) {
         val SOUND_CLIPS_JSON = stringPreferencesKey("sound_clips_json")
         val WHITELISTED_CHANNELS_JSON = stringPreferencesKey("whitelisted_channels_json")
         val WHITELISTED_PLAYLISTS_JSON = stringPreferencesKey("whitelisted_playlists_json")
+        val AI_PROVIDER = stringPreferencesKey("ai_provider")
+        val AI_API_KEY = stringPreferencesKey("ai_api_key")
+        val AI_MODEL = stringPreferencesKey("ai_model")
+        val BREAK_GATE_ENABLED = booleanPreferencesKey("break_gate_enabled")
+        val CURRENT_STUDY_TOPIC = stringPreferencesKey("current_study_topic")
+        val CHAT_HISTORY_JSON = stringPreferencesKey("chat_history_json")
     }
 
     val stateFlow: Flow<SteadyState> = context.dataStore.data.map { prefs ->
         val clips = decodeList<SoundClip>(prefs[Keys.SOUND_CLIPS_JSON])
         val channels = decodeList<WhitelistedChannel>(prefs[Keys.WHITELISTED_CHANNELS_JSON])
         val playlists = decodeList<WhitelistedPlaylist>(prefs[Keys.WHITELISTED_PLAYLISTS_JSON])
+        val providerName = prefs[Keys.AI_PROVIDER]
+        val provider = AiProvider.entries.firstOrNull { it.name == providerName } ?: AiProvider.GEMINI
+        val savedModel = prefs[Keys.AI_MODEL]?.takeIf { it.isNotBlank() } ?: provider.defaultModel
+        val chatMessages = decodeList<ChatMessage>(prefs[Keys.CHAT_HISTORY_JSON])
 
         SteadyState(
             blockedPackages = prefs[Keys.BLOCKED_PACKAGES] ?: emptySet(),
@@ -75,7 +96,13 @@ class SteadyPreferences(private val context: Context) {
             selectedDurationMinutes = prefs[Keys.SELECTED_DURATION_MIN] ?: 25,
             soundClips = clips,
             whitelistedChannels = channels,
-            whitelistedPlaylists = playlists
+            whitelistedPlaylists = playlists,
+            aiProvider = provider,
+            aiApiKey = prefs[Keys.AI_API_KEY].orEmpty(),
+            aiModel = savedModel,
+            breakGateEnabled = prefs[Keys.BREAK_GATE_ENABLED] ?: true,
+            currentStudyTopic = prefs[Keys.CURRENT_STUDY_TOPIC].orEmpty(),
+            chatHistory = chatMessages
         )
     }
 
@@ -161,6 +188,44 @@ class SteadyPreferences(private val context: Context) {
         context.dataStore.edit { prefs ->
             val existing = decodeList<WhitelistedPlaylist>(prefs[Keys.WHITELISTED_PLAYLISTS_JSON])
             prefs[Keys.WHITELISTED_PLAYLISTS_JSON] = json.encodeToString(existing.filterNot { it.id == playlistId })
+        }
+    }
+
+    suspend fun setAiConfig(provider: AiProvider, apiKey: String, model: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AI_PROVIDER] = provider.name
+            prefs[Keys.AI_API_KEY] = apiKey.trim()
+            prefs[Keys.AI_MODEL] = model.trim().ifEmpty { provider.defaultModel }
+            if (Keys.BREAK_GATE_ENABLED !in prefs && apiKey.isNotBlank()) {
+                prefs[Keys.BREAK_GATE_ENABLED] = true
+            }
+        }
+    }
+
+    suspend fun setBreakGateEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.BREAK_GATE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setCurrentStudyTopic(topic: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CURRENT_STUDY_TOPIC] = topic.trim()
+        }
+    }
+
+    suspend fun appendChatMessages(vararg messages: ChatMessage) {
+        if (messages.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val existing = decodeList<ChatMessage>(prefs[Keys.CHAT_HISTORY_JSON])
+            val updated = (existing + messages).takeLast(60)
+            prefs[Keys.CHAT_HISTORY_JSON] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun clearChatHistory() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CHAT_HISTORY_JSON] = "[]"
         }
     }
 

@@ -7,6 +7,7 @@ import com.steady.focus.core.data.SteadyPreferences
 import com.steady.focus.feature.blocker.AppMonitorService
 import com.steady.focus.feature.blocker.PermissionStatus
 import com.steady.focus.feature.blocker.PermissionUtils
+import com.steady.focus.feature.tutor.ui.BreakGateQuizActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +22,7 @@ data class FocusUiState(
     val remainingSeconds: Long = 25 * 60L,
     val blockedAppCount: Int = 0,
     val strictModeEnabled: Boolean = false,
+    val currentStudyTopic: String = "",
     val permissions: PermissionStatus = PermissionStatus(),
     val showStrictConfirmDialog: Boolean = false
 )
@@ -36,11 +38,15 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<FocusUiState> = _uiState.asStateFlow()
 
     private var sessionEndMillis: Long = 0L
+    private var breakGateEnabled: Boolean = true
+    private var aiConfigured: Boolean = false
 
     init {
         viewModelScope.launch {
             preferences.stateFlow.collect { state ->
                 sessionEndMillis = state.sessionEndTimeMillis
+                breakGateEnabled = state.breakGateEnabled
+                aiConfigured = state.isAiConfigured
                 val now = System.currentTimeMillis()
                 val active = sessionEndMillis > now
                 val remaining = if (active) {
@@ -55,7 +61,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                         isSessionActive = active,
                         remainingSeconds = remaining,
                         blockedAppCount = state.blockedPackages.size,
-                        strictModeEnabled = state.strictModeEnabled
+                        strictModeEnabled = state.strictModeEnabled,
+                        currentStudyTopic = state.currentStudyTopic
                     )
                 }
             }
@@ -69,6 +76,9 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                     if (now >= end) {
                         preferences.stopSession()
                         AppMonitorService.stop(context)
+                        if (breakGateEnabled && aiConfigured) {
+                            BreakGateQuizActivity.launchIfNeeded(context, end)
+                        }
                     } else {
                         val remaining = ((end - now) / 1000L).coerceAtLeast(0L)
                         _uiState.update {
@@ -89,6 +99,13 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.isSessionActive) return
         viewModelScope.launch {
             preferences.setSelectedDurationMinutes(minutes)
+        }
+    }
+
+    fun updateStudyTopic(topic: String) {
+        _uiState.update { it.copy(currentStudyTopic = topic) }
+        viewModelScope.launch {
+            preferences.setCurrentStudyTopic(topic)
         }
     }
 

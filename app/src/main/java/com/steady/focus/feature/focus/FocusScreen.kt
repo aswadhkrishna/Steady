@@ -3,6 +3,7 @@ package com.steady.focus.feature.focus
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
@@ -25,6 +27,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +46,12 @@ import com.steady.focus.core.design.SteadyTypeTokens
 import java.util.Locale
 
 private val DURATION_PRESETS = listOf(15, 25, 45, 60)
+private val QUICK_STUDY_TOPICS = listOf(
+    "Accountancy - Depreciation",
+    "Economics - Supply",
+    "Physics",
+    "DSA"
+)
 
 @Composable
 fun FocusScreen(
@@ -187,7 +197,75 @@ fun FocusScreen(
                         }
                     }
                 }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = state.currentStudyTopic,
+                        onValueChange = viewModel::updateStudyTopic,
+                        placeholder = {
+                            Text(
+                                text = "What are you studying right now?",
+                                style = SteadyTypeTokens.Body.copy(color = SteadyColors.TextMuted)
+                            )
+                        },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = SteadyColors.TextPrimary,
+                            unfocusedTextColor = SteadyColors.TextPrimary,
+                            focusedBorderColor = SteadyColors.AccentMint,
+                            unfocusedBorderColor = SteadyColors.BorderHairline,
+                            focusedContainerColor = SteadyColors.SurfaceElevated,
+                            unfocusedContainerColor = SteadyColors.SurfaceElevated,
+                            cursorColor = SteadyColors.AccentMint
+                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        QUICK_STUDY_TOPICS.forEach { topic ->
+                            val selected = state.currentStudyTopic == topic
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (selected) SteadyColors.AccentMint.copy(alpha = 0.14f)
+                                        else SteadyColors.SurfaceElevated
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) SteadyColors.AccentMint.copy(alpha = 0.45f)
+                                        else SteadyColors.BorderHairline,
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { viewModel.updateStudyTopic(topic) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = topic,
+                                    style = SteadyTypeTokens.Caption.copy(
+                                        color = if (selected) SteadyColors.AccentMint else SteadyColors.TextMuted
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
             } else {
+                if (state.currentStudyTopic.isNotBlank()) {
+                    StatusPill(
+                        text = state.currentStudyTopic,
+                        tint = SteadyColors.AccentMint
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)

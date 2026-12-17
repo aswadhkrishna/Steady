@@ -1,0 +1,354 @@
+package com.steady.focus.feature.tutor.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+object ByokLlmClient {
+
+    private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        encodeDefaults = true
+    }
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun testKey(
+        provider: AiProvider,
+        apiKey: String,
+        model: String
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmedKey = apiKey.trim()
+            require(trimmedKey.isNotEmpty()) { "API key cannot be empty." }
+            val resolvedModel = model.trim().ifEmpty { provider.defaultModel }
+            val startMs = System.currentTimeMillis()
+
+            val reply = executeCompletion(
+                provider = provider,
+                apiKey = trimmedKey,
+                model = resolvedModel,
+                systemPrompt = "Reply with OK.",
+                messages = listOf(
+                    ChatMessage(
+                        id = "ping",
+                        role = ChatRole.USER,
+                        content = "Ping",
+                        timestampMillis = startMs
+                    )
+                ),
+                jsonMode = false,
+                temperature = 0.0
+            )
+            require(reply.isNotBlank()) { "Empty response from ${provider.displayName}." }
+            (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+        }
+    }
+
+    suspend fun chat(
+        provider: AiProvider,
+        apiKey: String,
+        model: String,
+        history: List<ChatMessage>,
+        userMessage: String,
+        studyTopic: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmedKey = apiKey.trim()
+            require(trimmedKey.isNotEmpty()) { "Configure your ${provider.displayName} API key in Vault first." }
+            val resolvedModel = model.trim().ifEmpty { provider.defaultModel }
+
+            val topicContext = if (studyTopic.isNotBlank()) {
+                "Current study topic: $studyTopic. "
+            } else {
+                ""
+            }
+            val systemPrompt = "${topicContext}You are Steady Tutor, a crisp, focused study assistant. " +
+                "Give clear, accurate, concise explanations with zero fluff. Use short paragraphs or bullet points."
+
+            val recentHistory = history.takeLast(12) + ChatMessage(
+                id = "current",
+                role = ChatRole.USER,
+                content = userMessage.trim(),
+                timestampMillis = System.currentTimeMillis()
+            )
+
+            val reply = executeCompletion(
+                provider = provider,
+                apiKey = trimmedKey,
+                model = resolvedModel,
+                systemPrompt = systemPrompt,
+                messages = recentHistory,
+                jsonMode = false,
+                temperature = 0.4
+            )
+            require(reply.isNotBlank()) { "Model returned an empty response." }
+            reply.trim()
+        }
+    }
+
+    suspend fun generateQuiz(
+        provider: AiProvider,
+        apiKey: String,
+        model: String,
+        topic: String
+    ): Result<QuizPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmedKey = apiKey.trim()
+            require(trimmedKey.isNotEmpty()) { "Configure your API key in Vault first." }
+            val cleanTopic = topic.trim()
+            require(cleanTopic.isNotEmpty()) { "Enter a study topic first." }
+            val resolvedModel = model.trim().ifEmpty { provider.defaultModel }
+
+            val systemPrompt = """
+                You generate strict JSON multiple-choice quizzes for students.
+                Return ONLY a valid JSON object matching this exact schema:
+                {
+                  "topic": "string",
+                  "questions": [
+                    {
+                      "question": "string",
+                      "options": ["option A", "option B", "option C", "option D"],
+                      "correctIndex": 0,
+                      "explanation": "1-2 sentence explanation of the right answer",
+                      "roastLine": "A short, witty Malayalam/Manglish roast line (in Latin script) teasing the student if they get this wrong"
+                    }
+                  ]
+                }
+                Rules:
+                - Generate exactly 3 crisp, conceptual MCQs on the topic.
+                - Each question MUST have 4 distinct options.
+                - correctIndex MUST be 0, 1, 2, or 3.
+                - roastLine MUST be funny Manglish (e.g., "Entha bro ithu, basics polum ariyille?", "Focus mode on aayittum ee utharam thettiyaalo!").
+                - Do NOT include markdown fences or extra text outside the JSON object.
+            """.trimIndent()
+
+            val prompt = "Create a 3-question Break-Gate recall quiz on: $cleanTopic"
+            val raw = executeCompletion(
+                provider = provider,
+                apiKey = trimmedKey,
+                model = resolvedModel,
+                systemPrompt = systemPrompt,
+                messages = listOf(
+                    ChatMessage(
+                        id = "quiz_req",
+                        role = ChatRole.USER,
+                        content = prompt,
+                        timestampMillis = System.currentTimeMillis()
+                    )
+                ),
+                jsonMode = true,
+                temperature = 0.3
+            )
+
+            parseQuizPayload(raw, cleanTopic)
+        }
+    }
+
+    private fun parseQuizPayload(raw: String, fallbackTopic: String): QuizPayload {
+        val cleaned = extractJsonObject(raw)
+        val parsed = json.decodeFromString<QuizPayload>(cleaned)
+        require(parsed.questions.isNotEmpty()) { "Quiz returned no questions. Please retry." }
+
+        val normalized = parsed.questions.take(3).map { q ->
+            val safeOptions = q.options.map { it.trim() }.filter { it.isNotEmpty() }
+                .ifEmpty { listOf("Option A", "Option B", "Option C", "Option D") }
+            val safeCorrect = q.correctIndex.coerceIn(0, safeOptions.lastIndex)
+            q.copy(
+                question = q.question.trim(),
+                options = safeOptions,
+                correctIndex = safeCorrect,
+                explanation = q.explanation.trim().ifEmpty { "Review this concept before your break." },
+                roastLine = q.roastLine.trim().ifEmpty { "Entha bro, ithu polum thettiyaalo? Onnukoodi nokk!" }
+            )
+        }
+
+        return QuizPayload(
+            topic = parsed.topic.trim().ifEmpty { fallbackTopic },
+            questions = normalized
+        )
+    }
+
+    private fun extractJsonObject(raw: String): String {
+        val trimmed = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val start = trimmed.indexOf('{')
+        val end = trimmed.lastIndexOf('}')
+        return if (start >= 0 && end > start) {
+            trimmed.substring(start, end + 1)
+        } else {
+            trimmed
+        }
+    }
+
+    private fun executeCompletion(
+        provider: AiProvider,
+        apiKey: String,
+        model: String,
+        systemPrompt: String,
+        messages: List<ChatMessage>,
+        jsonMode: Boolean,
+        temperature: Double
+    ): String {
+        return when (provider) {
+            AiProvider.GEMINI -> callGemini(apiKey, model, systemPrompt, messages, jsonMode, temperature)
+            AiProvider.GROQ -> callGroq(apiKey, model, systemPrompt, messages, jsonMode, temperature)
+        }
+    }
+
+    private fun callGemini(
+        apiKey: String,
+        model: String,
+        systemPrompt: String,
+        messages: List<ChatMessage>,
+        jsonMode: Boolean,
+        temperature: Double
+    ): String {
+        val encodedModel = URLEncoder.encode(model, "UTF-8")
+        val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$encodedModel:generateContent?key=$encodedKey"
+
+        val payload = buildJsonObject {
+            putJsonObject("systemInstruction") {
+                putJsonArray("parts") {
+                    add(buildJsonObject { put("text", systemPrompt) })
+                }
+            }
+            putJsonArray("contents") {
+                messages.forEach { msg ->
+                    add(
+                        buildJsonObject {
+                            put("role", if (msg.role == ChatRole.USER) "user" else "model")
+                            putJsonArray("parts") {
+                                add(buildJsonObject { put("text", msg.content) })
+                            }
+                        }
+                    )
+                }
+            }
+            putJsonObject("generationConfig") {
+                put("temperature", temperature)
+                if (jsonMode) {
+                    put("responseMimeType", "application/json")
+                }
+            }
+        }
+
+        val request = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IllegalStateException(extractErrorMessage(body, response.code, "Gemini"))
+            }
+            val root = json.parseToJsonElement(body).jsonObject
+            val candidates = root["candidates"]?.jsonArray
+                ?: throw IllegalStateException("Gemini returned no candidates.")
+            val first = candidates.firstOrNull()?.jsonObject
+                ?: throw IllegalStateException("Gemini response was empty.")
+            val parts = first["content"]?.jsonObject?.get("parts")?.jsonArray
+                ?: throw IllegalStateException("Gemini content missing parts.")
+            return parts.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.content }
+                .joinToString("\n")
+        }
+    }
+
+    private fun callGroq(
+        apiKey: String,
+        model: String,
+        systemPrompt: String,
+        messages: List<ChatMessage>,
+        jsonMode: Boolean,
+        temperature: Double
+    ): String {
+        val url = "https://api.groq.com/openai/v1/chat/completions"
+
+        val payload = buildJsonObject {
+            put("model", model)
+            put("temperature", temperature)
+            if (jsonMode) {
+                putJsonObject("response_format") {
+                    put("type", "json_object")
+                }
+            }
+            putJsonArray("messages") {
+                add(
+                    buildJsonObject {
+                        put("role", "system")
+                        put("content", systemPrompt)
+                    }
+                )
+                messages.forEach { msg ->
+                    add(
+                        buildJsonObject {
+                            put("role", if (msg.role == ChatRole.USER) "user" else "assistant")
+                            put("content", msg.content)
+                        }
+                    )
+                }
+            }
+        }
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("Authorization", "Bearer $apiKey")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IllegalStateException(extractErrorMessage(body, response.code, "Groq"))
+            }
+            val root = json.parseToJsonElement(body).jsonObject
+            val choices = root["choices"]?.jsonArray
+                ?: throw IllegalStateException("Groq returned no choices.")
+            val first = choices.firstOrNull()?.jsonObject
+                ?: throw IllegalStateException("Groq response was empty.")
+            return first["message"]?.jsonObject?.get("content")?.jsonPrimitive?.content
+                ?: throw IllegalStateException("Groq message content missing.")
+        }
+    }
+
+    private fun extractErrorMessage(body: String, code: Int, providerName: String): String {
+        val parsedMsg = runCatching {
+            val obj = json.parseToJsonElement(body) as? JsonObject
+            val errObj = obj?.get("error") as? JsonObject
+            errObj?.get("message")?.jsonPrimitive?.content
+        }.getOrNull()
+        return if (!parsedMsg.isNullOrBlank()) {
+            "$providerName ($code): $parsedMsg"
+        } else {
+            "$providerName API error (HTTP $code)"
+        }
+    }
+}

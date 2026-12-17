@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import com.steady.focus.MainActivity
 import com.steady.focus.core.data.SteadyPreferences
 import com.steady.focus.core.data.SteadyState
+import com.steady.focus.feature.tutor.ui.BreakGateQuizActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -85,7 +86,11 @@ class AppMonitorService : Service() {
                 val now = System.currentTimeMillis()
 
                 if (state.sessionEndTimeMillis in 1..now) {
+                    val finishedEndMillis = state.sessionEndTimeMillis
                     preferences.stopSession()
+                    if (state.breakGateEnabled && state.isAiConfigured) {
+                        BreakGateQuizActivity.launchIfNeeded(this@AppMonitorService, finishedEndMillis)
+                    }
                     stopSelf()
                     break
                 }

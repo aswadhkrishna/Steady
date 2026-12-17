@@ -80,6 +80,8 @@ class MemeSoundManager(private val context: Context) {
      * - Headphones connected: Explicit clips are eligible (preferred if present, else Clean).
      * - No headphones connected: Only Clean clips can ever play.
      */
+    fun playRoastSound(clips: List<SoundClip>): SoundBucket? = playRoastClip(clips)
+
     fun playRoastClip(clips: List<SoundClip>): SoundBucket? {
         val headphonesOn = areHeadphonesConnected()
         val existingClips = clips.filter { File(it.filePath).exists() }
